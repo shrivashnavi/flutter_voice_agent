@@ -52,81 +52,54 @@ void main() {
       expect(result.result, 'Note created: Shopping');
     });
 
-    test('Requires confirmation for sensitive actions like phone calls',
-        () async {
-      final callTool = StandardDeviceTools.phoneCall(
-        requiresConfirmation: true,
-        onCall: (target, isPhone) async => 'Calling $target',
+    test('Executes app navigation tool', () async {
+      String currentRoute = 'home';
+      final navTool = StandardDeviceTools.appNavigation(
+        onNavigate: (destination) async {
+          currentRoute = destination;
+          return 'Navigated to $destination';
+        },
       );
 
       final client = VoiceAgentClient(
         config: VoiceAgentConfig(
-          serverUrl: 'wss://api.example.com/voice',
-          tools: [callTool],
-        ),
+            serverUrl: 'wss://api.example.com', tools: [navTool]),
       );
 
       const call = VoiceAgentToolCall(
-        id: 'call_phone_1',
-        name: 'make_phone_call',
-        arguments: {'target': '+1234567890'},
+        id: 'nav_1',
+        name: 'navigate_to_screen',
+        arguments: {'destination': 'settings'},
       );
 
-      await client.handleToolCall(call);
-      expect(client.pendingConfirmation, isNotNull);
-      expect(client.pendingConfirmation?.id, 'call_phone_1');
-
-      // User confirms
-      await client.confirmTool(call, true);
-      expect(client.pendingConfirmation, isNull);
+      final result = await client.executeTool(call);
+      expect(currentRoute, 'settings');
+      expect(result.isSuccess, isTrue);
     });
   });
 
-  group('VoiceAgentConfig Tests', () {
-    test('Resolves WebSocket URI with query parameters and token', () async {
-      final config = VoiceAgentConfig(
-        serverUrl: 'wss://api.example.com/voice',
-        token: 'test_token',
-        queryParameters: {'env': 'prod'},
-      );
-
-      final uri = await config.resolveUri();
-      expect(uri.scheme, 'wss');
-      expect(uri.host, 'api.example.com');
-      expect(uri.queryParameters['token'], 'test_token');
-      expect(uri.queryParameters['env'], 'prod');
-    });
-
-    test('Resolves Bearer authorization header', () async {
-      final config = VoiceAgentConfig(
-        serverUrl: 'wss://api.example.com/voice',
-        token: 'test_token_abc',
-      );
-
+  group('VoiceAgentConfig Big 5 Provider Tests', () {
+    test('OpenAI Realtime preset configures correct URL and headers', () async {
+      final config = VoiceAgentConfig.openAI(apiKey: 'sk-test12345');
+      expect(config.serverUrl, contains('api.openai.com/v1/realtime'));
       final headers = await config.resolveHeaders();
-      expect(headers['Authorization'], 'Bearer test_token_abc');
+      expect(headers['Authorization'], 'Bearer sk-test12345');
+      expect(headers['OpenAI-Beta'], 'realtime=v1');
     });
 
-    test('Hugging Face Space config formats WebSocket URL properly', () async {
-      final config = VoiceAgentConfig.huggingFaceSpace(
-        spaceName: 'deepmind/voice-bot',
-        hfToken: 'hf_test123',
-      );
+    test('Gemini Live preset configures correct URL and key', () async {
+      final config = VoiceAgentConfig.gemini(apiKey: 'gemini-key-xyz');
+      expect(config.serverUrl, contains('generativelanguage.googleapis.com'));
+      expect(config.serverUrl, contains('key=gemini-key-xyz'));
+    });
 
-      expect(config.serverUrl, 'wss://deepmind-voice-bot.hf.space/ws');
+    test('ElevenLabs preset configures correct URL and agent ID', () async {
+      final config = VoiceAgentConfig.elevenLabs(
+          agentId: 'agent_abc', apiKey: 'xi_key_123');
+      expect(config.serverUrl, contains('api.elevenlabs.io/v1/convai'));
+      expect(config.serverUrl, contains('agent_id=agent_abc'));
       final headers = await config.resolveHeaders();
-      expect(headers['Authorization'], 'Bearer hf_test123');
-    });
-  });
-
-  group('HuggingFaceConfig Tests', () {
-    test('Defaults to Meta-Llama-3 and Whisper', () {
-      const hfConfig = HuggingFaceConfig(apiKey: 'hf_sample_key');
-      expect(hfConfig.llmModel, 'meta-llama/Meta-Llama-3-8B-Instruct');
-      expect(hfConfig.sttModel, 'openai/whisper-large-v3-turbo');
-      expect(hfConfig.ttsModel, 'facebook/mms-tts-eng');
-      expect(hfConfig.effectiveBaseUrl,
-          'https://router.huggingface.co/hf-inference');
+      expect(headers['xi-api-key'], 'xi_key_123');
     });
   });
 

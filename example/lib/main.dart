@@ -300,26 +300,66 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
             const SizedBox(height: 20),
 
             // Launch Full UI Button
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF06B6D4),
-                foregroundColor: Colors.black,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 28,
-                  vertical: 14,
+            // UI Buttons: Full Sheet & Draggable Floating Bubble
+            Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              alignment: WrapAlignment.center,
+              children: [
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF06B6D4),
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: _launchTurnkeySheet,
+                  icon: const Icon(Icons.mic, size: 20),
+                  label: const Text(
+                    'Open Full Sheet',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: () {
+                    if (VoiceAgentFloatingOverlay.isVisible) {
+                      VoiceAgentFloatingOverlay.hide();
+                    } else if (client != null) {
+                      VoiceAgentFloatingOverlay.show(
+                        context: context,
+                        controller: client,
+                      );
+                    }
+                    setState(() {});
+                  },
+                  icon: const Icon(
+                    Icons.bubble_chart,
+                    color: Colors.cyanAccent,
+                    size: 20,
+                  ),
+                  label: Text(
+                    VoiceAgentFloatingOverlay.isVisible
+                        ? 'Hide Bubble'
+                        : 'Floating Bubble',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
                 ),
-              ),
-              onPressed: _launchTurnkeySheet,
-              icon: const Icon(Icons.mic, size: 22),
-              label: const Text(
-                'Open Full Voice Sheet',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-              ),
+              ],
             ),
-
             const SizedBox(height: 28),
 
             // Quick Agent Action Chips

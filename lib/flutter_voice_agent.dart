@@ -22,6 +22,7 @@ export 'src/providers/hugging_face/hugging_face_voice_client.dart';
 
 // UI Components
 export 'src/ui/voice_agent_orb.dart';
+export 'src/ui/voice_agent_overlay.dart';
 export 'src/ui/voice_agent_sheet.dart';
 export 'src/ui/voice_agent_view.dart';
 export 'src/ui/voice_waveform.dart';

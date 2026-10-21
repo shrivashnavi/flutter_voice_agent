@@ -90,7 +90,69 @@ class VoiceAgentConfig {
     this.reconnectDelay = const Duration(seconds: 2),
   });
 
-  /// Factory constructor for connecting to a real-time Hugging Face Space running WebSockets.
+  /// Preset for OpenAI Realtime Voice API (GPT-4o Realtime Voice).
+  factory VoiceAgentConfig.openAI({
+    required String apiKey,
+    String model = 'gpt-4o-realtime-preview',
+    String voice = 'alloy',
+    List<VoiceAgentTool> tools = const [],
+    Map<String, dynamic>? metadata,
+  }) {
+    return VoiceAgentConfig(
+      serverUrl: 'wss://api.openai.com/v1/realtime?model=$model',
+      token: apiKey,
+      headers: {
+        'Authorization': 'Bearer $apiKey',
+        'OpenAI-Beta': 'realtime=v1',
+      },
+      tools: tools,
+      initialPayload: {
+        'type': 'session.update',
+        'session': {
+          'modalities': ['text', 'audio'],
+          'voice': voice,
+          if (tools.isNotEmpty)
+            'tools': tools.map((t) => t.toFunctionSchema()).toList(),
+        },
+      },
+      metadata: {'provider': 'openai', ...?metadata},
+    );
+  }
+
+  /// Preset for Google Gemini Multimodal Live API.
+  factory VoiceAgentConfig.gemini({
+    required String apiKey,
+    String model = 'gemini-2.0-flash-exp',
+    List<VoiceAgentTool> tools = const [],
+    Map<String, dynamic>? metadata,
+  }) {
+    return VoiceAgentConfig(
+      serverUrl:
+          'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$apiKey',
+      token: apiKey,
+      tools: tools,
+      metadata: {'provider': 'gemini', 'model': model, ...?metadata},
+    );
+  }
+
+  /// Preset for ElevenLabs Conversational AI Agent.
+  factory VoiceAgentConfig.elevenLabs({
+    required String agentId,
+    String? apiKey,
+    List<VoiceAgentTool> tools = const [],
+    Map<String, dynamic>? metadata,
+  }) {
+    return VoiceAgentConfig(
+      serverUrl:
+          'wss://api.elevenlabs.io/v1/convai/conversation?agent_id=$agentId',
+      token: apiKey,
+      headers: apiKey != null ? {'xi-api-key': apiKey} : null,
+      tools: tools,
+      metadata: {'provider': 'elevenlabs', 'agent_id': agentId, ...?metadata},
+    );
+  }
+
+  /// Preset for connecting to a real-time Hugging Face Space running WebSockets.
   factory VoiceAgentConfig.huggingFaceSpace({
     required String spaceName,
     String? hfToken,

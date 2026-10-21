@@ -1,8 +1,35 @@
 import 'voice_agent_tool.dart';
 
 /// Pre-configured standard action tools for common real-world agent tasks:
-/// Calendar, Notes, Phone Calls, App Launching, and E-Commerce Orders.
+/// Calendar, Notes, Phone Calls, App Launching, Screen Navigation, and E-Commerce Orders.
 class StandardDeviceTools {
+  /// Tool that enables the agent to navigate within the Flutter application.
+  /// (e.g. "Take me to settings", "Open my cart", "Go to profile").
+  static VoiceAgentTool appNavigation({
+    required Future<String> Function(String destination) onNavigate,
+  }) {
+    return VoiceAgentTool(
+      name: 'navigate_to_screen',
+      description:
+          'Navigates the user to a specific screen or section inside the app (e.g. "cart", "profile", "settings", "orders").',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'destination': {
+            'type': 'string',
+            'description':
+                'Target screen name or route path (e.g. "settings", "/cart", "profile").',
+          },
+        },
+        'required': ['destination'],
+      },
+      handler: (args) async {
+        final destination = args['destination']?.toString() ?? 'home';
+        return await onNavigate(destination);
+      },
+    );
+  }
+
   /// Tool that enables the agent to take or create notes.
   static VoiceAgentTool createNote({
     required Future<String> Function(String title, String content) onSave,
