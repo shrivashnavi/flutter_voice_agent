@@ -4,6 +4,7 @@ import 'dart:developer' as dev;
 import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 
+import '../../agent/voice_agent_tool.dart';
 import '../../core/voice_agent_client.dart';
 import '../../core/voice_agent_config.dart';
 import '../../core/voice_agent_message.dart';
@@ -11,14 +12,13 @@ import '../../core/voice_agent_state.dart';
 import 'hugging_face_config.dart';
 
 /// A specialized Voice Agent client that connects directly to open-source
-/// models hosted on Hugging Face (Llama 3, Whisper, Mistral, DeepSeek, etc.)
-/// without requiring a custom WebSocket backend.
+/// models on Hugging Face with native Agentic Tool Calling capabilities.
 class HuggingFaceVoiceClient extends VoiceAgentClient {
   /// The Hugging Face model and authentication configuration.
   final HuggingFaceConfig hfConfig;
 
   final http.Client _httpClient = http.Client();
-  final List<Map<String, String>> _conversationHistory = [];
+  final List<Map<String, dynamic>> _conversationHistory = [];
   Timer? _speechSimulationTimer;
   bool _isCancelled = false;
 
@@ -31,6 +31,7 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
             serverUrl:
                 '${hfConfig.effectiveBaseUrl}/models/${hfConfig.llmModel}',
             token: hfConfig.apiKey,
+            tools: hfConfig.tools,
           ),
         );
 
@@ -80,23 +81,25 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
     updateState(VoiceAgentState.thinking);
 
     try {
-      // 2. Call Hugging Face Chat Completion API (OpenAI-compatible router)
-      final assistantReply = await _callHuggingFaceLLM();
+      // 2. Call Hugging Face with agentic tool loop
+      final assistantReply = await _processAgentTurn();
       if (_isCancelled) return;
 
-      final assistantMsg = VoiceAgentMessage(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
-        role: VoiceRole.assistant,
-        text: assistantReply,
-        timestamp: DateTime.now(),
-      );
-      emitTranscript(assistantMsg);
-      _conversationHistory
-          .add({'role': 'assistant', 'content': assistantReply});
+      if (assistantReply.isNotEmpty) {
+        final assistantMsg = VoiceAgentMessage(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          role: VoiceRole.assistant,
+          text: assistantReply,
+          timestamp: DateTime.now(),
+        );
+        emitTranscript(assistantMsg);
+        _conversationHistory
+            .add({'role': 'assistant', 'content': assistantReply});
 
-      // 3. Synthesize speech and play audio
-      updateState(VoiceAgentState.speaking);
-      await _synthesizeAndSpeak(assistantReply);
+        // 3. Synthesize speech and play audio
+        updateState(VoiceAgentState.speaking);
+        await _synthesizeAndSpeak(assistantReply);
+      }
 
       if (!_isCancelled) {
         updateState(VoiceAgentState.idle);
@@ -162,7 +165,12 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
     });
   }
 
-  Future<String> _callHuggingFaceLLM() async {
+  /// Executes LLM call and recurses if model requests tool calls.
+  Future<String> _processAgentTurn({int depth = 0}) async {
+    if (depth > 5) {
+      return 'Action execution loop exceeded maximum depth.';
+    }
+
     final chatUrl = Uri.parse(
       '${hfConfig.effectiveBaseUrl}/models/${hfConfig.llmModel}/v1/chat/completions',
     );
@@ -172,12 +180,17 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
       ..._conversationHistory,
     ];
 
-    final requestBody = jsonEncode({
+    final requestPayload = <String, dynamic>{
       'model': hfConfig.llmModel,
       'messages': messages,
       'temperature': hfConfig.temperature,
       'max_tokens': hfConfig.maxTokens,
-    });
+    };
+
+    if (hfConfig.tools.isNotEmpty) {
+      requestPayload['tools'] =
+          hfConfig.tools.map((t) => t.toFunctionSchema()).toList();
+    }
 
     final response = await _httpClient.post(
       chatUrl,
@@ -185,23 +198,58 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
         'Authorization': 'Bearer ${hfConfig.apiKey}',
         'Content-Type': 'application/json',
       },
-      body: requestBody,
+      body: jsonEncode(requestPayload),
     );
 
-    if (response.statusCode == 200) {
-      final decoded = jsonDecode(response.body);
-      final choices = decoded['choices'] as List?;
-      if (choices != null && choices.isNotEmpty) {
-        final firstChoice = choices[0] as Map<String, dynamic>;
-        final message = firstChoice['message'] as Map<String, dynamic>?;
-        return message?['content']?.toString().trim() ??
-            'No response received.';
-      }
-      return 'Empty response.';
-    } else {
+    if (response.statusCode != 200) {
       throw Exception(
           'Hugging Face LLM failed (${response.statusCode}): ${response.body}');
     }
+
+    final decoded = jsonDecode(response.body);
+    final choices = decoded['choices'] as List?;
+    if (choices == null || choices.isEmpty) {
+      return 'No response from model.';
+    }
+
+    final message = choices[0]['message'] as Map<String, dynamic>;
+    final toolCalls = message['tool_calls'] as List?;
+
+    // If model requested tool calls, execute them and feedback to LLM
+    if (toolCalls != null && toolCalls.isNotEmpty) {
+      _conversationHistory.add(message);
+
+      for (final rawCall in toolCalls) {
+        final id = rawCall['id']?.toString() ??
+            DateTime.now().microsecondsSinceEpoch.toString();
+        final func = rawCall['function'] as Map<String, dynamic>? ?? {};
+        final toolName = func['name']?.toString() ?? '';
+        final rawArguments = func['arguments'];
+
+        Map<String, dynamic> parsedArguments = {};
+        if (rawArguments is String && rawArguments.isNotEmpty) {
+          try {
+            parsedArguments = jsonDecode(rawArguments);
+          } catch (_) {}
+        } else if (rawArguments is Map<String, dynamic>) {
+          parsedArguments = rawArguments;
+        }
+
+        final call = VoiceAgentToolCall(
+          id: id,
+          name: toolName,
+          arguments: parsedArguments,
+        );
+
+        final result = await executeTool(call);
+        _conversationHistory.add(result.toToolMessage());
+      }
+
+      // Re-invoke model with tool execution output
+      return await _processAgentTurn(depth: depth + 1);
+    }
+
+    return message['content']?.toString().trim() ?? '';
   }
 
   Future<void> _synthesizeAndSpeak(String text) async {

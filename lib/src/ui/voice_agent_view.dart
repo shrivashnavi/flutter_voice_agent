@@ -1,16 +1,17 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 
+import '../agent/voice_agent_tool.dart';
 import '../core/voice_agent_client.dart';
 import '../core/voice_agent_message.dart';
 import '../core/voice_agent_state.dart';
 import 'voice_agent_orb.dart';
 import 'voice_waveform.dart';
 
-/// A full-featured, turnkey interactive UI view for real-time Voice Agent conversations.
+/// A full-featured, turnkey interactive UI view for real-time Voice Agent conversations
+/// with dynamic action tool execution cards and confirmation dialogs.
 class VoiceAgentView extends StatefulWidget {
-  /// The headless voice agent client controller.
+  /// The reactive voice agent client controller.
   final VoiceAgentClient controller;
 
   /// Optional custom title displayed at the top. Defaults to "Voice Assistant".
@@ -41,7 +42,11 @@ class VoiceAgentView extends StatefulWidget {
 
 class _VoiceAgentViewState extends State<VoiceAgentView> {
   StreamSubscription? _transcriptSub;
+  StreamSubscription? _toolCallSub;
+  StreamSubscription? _toolResultSub;
+
   VoiceAgentMessage? _latestMessage;
+  String? _lastExecutedAction;
 
   @override
   void initState() {
@@ -53,11 +58,35 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
         });
       }
     });
+
+    _toolCallSub = widget.controller.toolCallStream.listen((call) {
+      if (mounted) {
+        setState(() {
+          _lastExecutedAction = 'Executing ${call.name}...';
+        });
+      }
+    });
+
+    _toolResultSub = widget.controller.toolResultStream.listen((res) {
+      if (mounted) {
+        setState(() {
+          _lastExecutedAction = res.isSuccess
+              ? 'Completed ${res.name}'
+              : 'Failed: ${res.error ?? "error"}';
+        });
+        // Clear after 3 seconds
+        Future.delayed(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _lastExecutedAction = null);
+        });
+      }
+    });
   }
 
   @override
   void dispose() {
     _transcriptSub?.cancel();
+    _toolCallSub?.cancel();
+    _toolResultSub?.cancel();
     super.dispose();
   }
 
@@ -116,6 +145,73 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
     );
   }
 
+  Widget _buildConfirmationCard(
+      VoiceAgentClient client, VoiceAgentToolCall call) {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.amber.shade400, width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.amber.withValues(alpha: 0.2),
+            blurRadius: 16,
+            spreadRadius: 2,
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.shield_outlined,
+                  color: Colors.amber.shade400, size: 24),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Authorize Action: ${call.name}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Arguments: ${call.arguments}',
+            style: const TextStyle(color: Colors.white70, fontSize: 13),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => client.confirmTool(call, false),
+                child: const Text('Cancel',
+                    style: TextStyle(color: Colors.redAccent)),
+              ),
+              const SizedBox(width: 12),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.amber.shade600),
+                onPressed: () => client.confirmTool(call, true),
+                child: const Text('Confirm',
+                    style: TextStyle(
+                        color: Colors.black, fontWeight: FontWeight.bold)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final client = widget.controller;
@@ -125,6 +221,7 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
       builder: (context, _) {
         final state = client.state;
         final isMuted = client.isMuted;
+        final pending = client.pendingConfirmation;
 
         return Container(
           decoration: widget.backgroundDecoration ??
@@ -140,10 +237,8 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
               children: [
                 // 1. Top Header Bar
                 Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 12,
-                  ),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -164,6 +259,37 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                     ],
                   ),
                 ),
+
+                // Action Notification Badge
+                if (_lastExecutedAction != null)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    margin: const EdgeInsets.symmetric(vertical: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF38BDF8).withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                          color:
+                              const Color(0xFF38BDF8).withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.flash_on,
+                            color: Color(0xFF38BDF8), size: 14),
+                        const SizedBox(width: 6),
+                        Text(
+                          _lastExecutedAction!,
+                          style: const TextStyle(
+                              color: Color(0xFF38BDF8),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
 
                 const Spacer(flex: 1),
 
@@ -192,8 +318,10 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
 
                 const Spacer(flex: 1),
 
-                // 4. Subtitle / Transcript Bubble
-                if (widget.showTranscripts && _latestMessage != null)
+                // 4. Pending Confirmation Card or Subtitle Bubble
+                if (pending != null)
+                  _buildConfirmationCard(client, pending)
+                else if (widget.showTranscripts && _latestMessage != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 28),
                     child: AnimatedOpacity(
@@ -201,15 +329,12 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                       opacity: _latestMessage!.text.isNotEmpty ? 1.0 : 0.0,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: 12,
-                        ),
+                            horizontal: 18, vertical: 12),
                         decoration: BoxDecoration(
                           color: Colors.white.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(16),
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.12),
-                          ),
+                              color: Colors.white.withValues(alpha: 0.12)),
                         ),
                         child: Text(
                           _latestMessage!.text,

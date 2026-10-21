@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../agent/voice_agent_tool.dart';
 import '../core/voice_agent_config.dart';
 import '../core/voice_agent_message.dart';
 import '../core/voice_agent_state.dart';
@@ -8,7 +9,7 @@ import 'voice_agent_protocol.dart';
 
 /// Standard JSON-based communication protocol used by most modern Voice Agent backends.
 ///
-/// Supports JSON text frames for events and transcripts, and either binary or base64 for audio.
+/// Supports JSON text frames for events and transcripts, tool calls, and binary/base64 for audio.
 class DefaultJsonProtocol extends VoiceAgentProtocol {
   /// Whether to transmit audio chunks as raw binary frames (true) or base64 strings (false).
   final bool sendBinaryAudio;
@@ -20,6 +21,8 @@ class DefaultJsonProtocol extends VoiceAgentProtocol {
     final payload = <String, dynamic>{
       'type': 'session.init',
       'audio_config': config.audioConfig.toMap(),
+      if (config.tools.isNotEmpty)
+        'tools': config.tools.map((t) => t.toFunctionSchema()).toList(),
       if (config.metadata != null) 'metadata': config.metadata,
     };
 
@@ -35,7 +38,10 @@ class DefaultJsonProtocol extends VoiceAgentProtocol {
     if (sendBinaryAudio) {
       return Uint8List.fromList(pcmBytes);
     }
-    return jsonEncode({'type': 'audio.chunk', 'data': base64Encode(pcmBytes)});
+    return jsonEncode({
+      'type': 'audio.chunk',
+      'data': base64Encode(pcmBytes),
+    });
   }
 
   @override
@@ -45,15 +51,25 @@ class DefaultJsonProtocol extends VoiceAgentProtocol {
 
   @override
   dynamic formatPing() {
-    return jsonEncode({
-      'type': 'ping',
-      'timestamp': DateTime.now().millisecondsSinceEpoch,
-    });
+    return jsonEncode(
+        {'type': 'ping', 'timestamp': DateTime.now().millisecondsSinceEpoch});
   }
 
   @override
   dynamic formatTextMessage(String text) {
     return jsonEncode({'type': 'user.text', 'text': text});
+  }
+
+  @override
+  dynamic formatToolResult(VoiceAgentToolResult result) {
+    return jsonEncode({
+      'type': 'tool_result',
+      'tool_call_id': result.toolCallId,
+      'name': result.name,
+      'result': result.result,
+      'is_success': result.isSuccess,
+      if (result.error != null) 'error': result.error,
+    });
   }
 
   @override
@@ -98,6 +114,30 @@ class DefaultJsonProtocol extends VoiceAgentProtocol {
             ),
           );
 
+        case 'tool_call':
+        case 'function_call':
+        case 'call_tool':
+          final name = decoded['name'] ?? decoded['function']?['name'] ?? '';
+          final rawArgs =
+              decoded['arguments'] ?? decoded['function']?['arguments'] ?? {};
+          Map<String, dynamic> parsedArgs = {};
+          if (rawArgs is Map<String, dynamic>) {
+            parsedArgs = rawArgs;
+          } else if (rawArgs is String && rawArgs.isNotEmpty) {
+            try {
+              parsedArgs = jsonDecode(rawArgs);
+            } catch (_) {}
+          }
+
+          return IncomingToolCallEvent(
+            VoiceAgentToolCall(
+              id: decoded['id']?.toString() ??
+                  DateTime.now().millisecondsSinceEpoch.toString(),
+              name: name.toString(),
+              arguments: parsedArgs,
+            ),
+          );
+
         case 'state':
         case 'agent_state':
           final stateStr = decoded['state']?.toString().toLowerCase() ?? '';
@@ -131,7 +171,7 @@ class DefaultJsonProtocol extends VoiceAgentProtocol {
           return IncomingCustomEvent(type.toString(), decoded);
       }
     } catch (_) {
-      // Ignore unparseable or unrecognized frames
+      // Ignore unparseable
     }
 
     return null;

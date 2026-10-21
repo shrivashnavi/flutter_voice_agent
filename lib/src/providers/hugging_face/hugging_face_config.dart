@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../../agent/voice_agent_tool.dart';
 
 /// Configuration for integrating any open-source AI model hosted on Hugging Face.
 @immutable
@@ -21,11 +22,13 @@ class HuggingFaceConfig {
   final String ttsModel;
 
   /// Optional dedicated Hugging Face Inference Endpoint URL.
-  /// If null, routes to the default serverless Hugging Face Inference Router.
   final String? customEndpointUrl;
 
   /// Optional system instruction persona for the conversational model.
   final String systemPrompt;
+
+  /// Action tools and device functions registered with the model.
+  final List<VoiceAgentTool> tools;
 
   /// Sampling temperature for the model (0.0 to 2.0). Defaults to 0.7.
   final double temperature;
@@ -41,7 +44,8 @@ class HuggingFaceConfig {
     this.ttsModel = 'facebook/mms-tts-eng',
     this.customEndpointUrl,
     this.systemPrompt =
-        'You are a helpful, concise AI voice assistant. Keep answers short and conversational.',
+        'You are a helpful, proactive AI voice agent capable of executing actions like taking notes, managing calendars, making calls, and checking orders.',
+    this.tools = const [],
     this.temperature = 0.7,
     this.maxTokens = 256,
   });

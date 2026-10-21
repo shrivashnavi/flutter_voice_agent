@@ -2,6 +2,86 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_voice_agent/flutter_voice_agent.dart';
 
 void main() {
+  group('VoiceAgentTool Tests', () {
+    test('Serializes tool to OpenAI/HuggingFace function schema', () {
+      final tool = VoiceAgentTool(
+        name: 'create_note',
+        description: 'Creates a note',
+        parameters: {
+          'type': 'object',
+          'properties': {
+            'title': {'type': 'string'},
+          },
+        },
+        handler: (args) async => 'Saved note: ${args['title']}',
+      );
+
+      final schema = tool.toFunctionSchema();
+      expect(schema['type'], 'function');
+      expect(schema['function']['name'], 'create_note');
+      expect(schema['function']['description'], 'Creates a note');
+      expect(schema['function']['parameters']['properties']['title']['type'],
+          'string');
+    });
+
+    test('Executes registered tool and returns result', () async {
+      bool noteCreated = false;
+      final noteTool = StandardDeviceTools.createNote(
+        onSave: (title, content) async {
+          noteCreated = true;
+          return 'Note created: $title';
+        },
+      );
+
+      final client = VoiceAgentClient(
+        config: VoiceAgentConfig(
+          serverUrl: 'wss://api.example.com/voice',
+          tools: [noteTool],
+        ),
+      );
+
+      const call = VoiceAgentToolCall(
+        id: 'call_1',
+        name: 'create_note',
+        arguments: {'title': 'Shopping', 'content': 'Apples and Oranges'},
+      );
+
+      final result = await client.executeTool(call);
+      expect(noteCreated, isTrue);
+      expect(result.isSuccess, isTrue);
+      expect(result.result, 'Note created: Shopping');
+    });
+
+    test('Requires confirmation for sensitive actions like phone calls',
+        () async {
+      final callTool = StandardDeviceTools.phoneCall(
+        requiresConfirmation: true,
+        onCall: (target, isPhone) async => 'Calling $target',
+      );
+
+      final client = VoiceAgentClient(
+        config: VoiceAgentConfig(
+          serverUrl: 'wss://api.example.com/voice',
+          tools: [callTool],
+        ),
+      );
+
+      const call = VoiceAgentToolCall(
+        id: 'call_phone_1',
+        name: 'make_phone_call',
+        arguments: {'target': '+1234567890'},
+      );
+
+      await client.handleToolCall(call);
+      expect(client.pendingConfirmation, isNotNull);
+      expect(client.pendingConfirmation?.id, 'call_phone_1');
+
+      // User confirms
+      await client.confirmTool(call, true);
+      expect(client.pendingConfirmation, isNull);
+    });
+  });
+
   group('VoiceAgentConfig Tests', () {
     test('Resolves WebSocket URI with query parameters and token', () async {
       final config = VoiceAgentConfig(

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../agent/voice_agent_tool.dart';
 
 /// Audio streaming configuration parameters.
 @immutable
@@ -54,6 +55,9 @@ class VoiceAgentConfig {
   /// Custom JSON payload sent immediately when the connection is established.
   final Map<String, dynamic>? initialPayload;
 
+  /// Action tools and function capabilities registered with this voice agent.
+  final List<VoiceAgentTool> tools;
+
   /// Audio encoding and sampling specifications.
   final AudioFormatConfig audioConfig;
 
@@ -78,6 +82,7 @@ class VoiceAgentConfig {
     this.queryParameters,
     this.metadata,
     this.initialPayload,
+    this.tools = const [],
     this.audioConfig = const AudioFormatConfig(),
     this.enableBargeIn = true,
     this.pingInterval = const Duration(seconds: 15),
@@ -86,12 +91,11 @@ class VoiceAgentConfig {
   });
 
   /// Factory constructor for connecting to a real-time Hugging Face Space running WebSockets.
-  ///
-  /// [spaceName] can be formatted as `username/space-name` or `https://username-space-name.hf.space`.
   factory VoiceAgentConfig.huggingFaceSpace({
     required String spaceName,
     String? hfToken,
     String wsPath = '/ws',
+    List<VoiceAgentTool> tools = const [],
     Map<String, dynamic>? metadata,
   }) {
     String host;
@@ -111,6 +115,7 @@ class VoiceAgentConfig {
       serverUrl: serverUrl,
       token: hfToken,
       headers: hfToken != null ? {'Authorization': 'Bearer $hfToken'} : null,
+      tools: tools,
       metadata: {
         'provider': 'hugging_face_space',
         'space': spaceName,

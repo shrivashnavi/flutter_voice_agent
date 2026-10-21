@@ -1,3 +1,4 @@
+import '../agent/voice_agent_tool.dart';
 import '../core/voice_agent_config.dart';
 import '../core/voice_agent_message.dart';
 import '../core/voice_agent_state.dart';
@@ -25,6 +26,12 @@ class IncomingAudioEvent extends VoiceAgentIncomingEvent {
   const IncomingAudioEvent(this.audioBytes);
 }
 
+/// Server-side request for the client to execute a function/tool action on device.
+class IncomingToolCallEvent extends VoiceAgentIncomingEvent {
+  final VoiceAgentToolCall toolCall;
+  const IncomingToolCallEvent(this.toolCall);
+}
+
 /// Server-side error event.
 class IncomingErrorEvent extends VoiceAgentIncomingEvent {
   final String message;
@@ -40,8 +47,6 @@ class IncomingCustomEvent extends VoiceAgentIncomingEvent {
 }
 
 /// Abstract contract for encoding outgoing and decoding incoming Voice Agent messages.
-///
-/// Implement this interface if you have a custom proprietary backend schema.
 abstract class VoiceAgentProtocol {
   const VoiceAgentProtocol();
 
@@ -59,6 +64,9 @@ abstract class VoiceAgentProtocol {
 
   /// Formats an outgoing user text message (if typing or sending prompt).
   dynamic formatTextMessage(String text);
+
+  /// Formats a tool execution output to return to the server.
+  dynamic formatToolResult(VoiceAgentToolResult result) => null;
 
   /// Parses an incoming WebSocket network message (string or binary bytes) into an event.
   VoiceAgentIncomingEvent? parseIncoming(dynamic rawMessage);

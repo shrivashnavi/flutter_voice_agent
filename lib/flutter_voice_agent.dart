@@ -1,6 +1,10 @@
-/// A universal, modern Flutter package for building real-time AI voice agent interfaces
-/// and streaming audio over WebSockets or Hugging Face open-source models.
+/// A universal, modern Flutter package for building real-time AI voice agents
+/// with function calling, action execution, and streaming audio.
 library;
+
+// Agentic Function Calling & Tools
+export 'src/agent/standard_device_tools.dart';
+export 'src/agent/voice_agent_tool.dart';
 
 // Core Models and Client
 export 'src/core/voice_agent_client.dart';
