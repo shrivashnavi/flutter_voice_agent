@@ -43,10 +43,22 @@
 					<string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
 					<key>UISceneStoryboardFile</key>
 					<string>Main</string>
-				</dict>
+					<key>NSMicrophoneUsageDescription</key>
+	<string>This app requires microphone access for voice conversations.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>This app requires speech recognition access to understand your queries.</string>
+</dict>
 			</array>
-		</dict>
-	</dict>
+			<key>NSMicrophoneUsageDescription</key>
+	<string>This app requires microphone access for voice conversations.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>This app requires speech recognition access to understand your queries.</string>
+</dict>
+		<key>NSMicrophoneUsageDescription</key>
+	<string>This app requires microphone access for voice conversations.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>This app requires speech recognition access to understand your queries.</string>
+</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UILaunchStoryboardName</key>
@@ -66,5 +78,9 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>This app requires microphone access for voice conversations.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>This app requires speech recognition access to understand your queries.</string>
 </dict>
 </plist>

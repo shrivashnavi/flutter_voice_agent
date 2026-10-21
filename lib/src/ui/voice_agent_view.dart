@@ -196,11 +196,7 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                       children: [
                         GestureDetector(
                           onTap: () {
-                            if (isSpeaking) {
-                              client.interrupt();
-                            } else {
-                              client.sendText('Hello, who are you?');
-                            }
+                            client.toggleListening();
                           },
                           child: Stack(
                             alignment: Alignment.center,

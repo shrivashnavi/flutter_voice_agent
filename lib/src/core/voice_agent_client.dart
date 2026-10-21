@@ -3,6 +3,7 @@ import 'dart:developer' as dev;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../agent/voice_agent_tool.dart';
@@ -14,8 +15,8 @@ import 'voice_agent_state.dart';
 
 /// The reactive client for real-time Voice Agent conversations.
 ///
-/// Features built-in speech synthesis (TTS) so the device speaks out loud with sound,
-/// automatic backend WebSocket routing, and seamless tool calling.
+/// Features native microphone speech recognition (STT) and voice speech synthesis (TTS)
+/// so the agent genuinely listens to the user's real queries and speaks back out loud.
 class VoiceAgentClient extends ChangeNotifier {
   /// The active connection configuration.
   final VoiceAgentConfig config;
@@ -24,8 +25,12 @@ class VoiceAgentClient extends ChangeNotifier {
   final VoiceAgentProtocol protocol;
 
   final FlutterTts _tts = FlutterTts();
+  final SpeechToText _speech = SpeechToText();
   final Map<String, VoiceAgentTool> _tools = {};
   VoiceAgentToolCall? _pendingConfirmation;
+
+  bool _speechInitialized = false;
+  String _lastRecognizedWords = '';
 
   WebSocketChannel? _channel;
   StreamSubscription? _channelSubscription;
@@ -80,6 +85,33 @@ class VoiceAgentClient extends ChangeNotifier {
       dev.log('TTS Error: $msg', name: 'VoiceAgent');
       updateState(VoiceAgentState.idle);
     });
+  }
+
+  Future<bool> _initSpeech() async {
+    if (_speechInitialized) return true;
+    try {
+      _speechInitialized = await _speech.initialize(
+        onStatus: (status) {
+          dev.log('Speech status: $status', name: 'VoiceAgent');
+          if (status == 'notListening' || status == 'done') {
+            if (_state == VoiceAgentState.listening) {
+              _onUserSpeechFinished();
+            }
+          }
+        },
+        onError: (errorNotification) {
+          dev.log('Speech error: ${errorNotification.errorMsg}',
+              name: 'VoiceAgent');
+          if (_state == VoiceAgentState.listening) {
+            updateState(VoiceAgentState.idle);
+          }
+        },
+      );
+    } catch (e) {
+      dev.log('SpeechToText init exception: $e', name: 'VoiceAgent');
+      _speechInitialized = false;
+    }
+    return _speechInitialized;
   }
 
   /// Current reactive state of the voice agent.
@@ -140,6 +172,7 @@ class VoiceAgentClient extends ChangeNotifier {
     // 1. Standalone Mode: If no server URL is given, act as voice agent directly
     if (!config.isRemote) {
       updateState(VoiceAgentState.idle);
+      await _initSpeech();
       dev.log('VoiceAgentClient: Initialized in standalone voice agent mode',
           name: 'VoiceAgent');
       return;
@@ -163,6 +196,7 @@ class VoiceAgentClient extends ChangeNotifier {
 
       _reconnectAttempts = 0;
       updateState(VoiceAgentState.idle);
+      await _initSpeech();
 
       final handshake = protocol.formatHandshake(config);
       if (handshake != null) {
@@ -223,6 +257,93 @@ class VoiceAgentClient extends ChangeNotifier {
     );
   }
 
+  /// Toggles live microphone speech recognition or cuts off active speaking.
+  void toggleListening() {
+    if (_state == VoiceAgentState.speaking) {
+      interrupt();
+    } else if (_state == VoiceAgentState.listening) {
+      stopListening();
+    } else {
+      startListening();
+    }
+  }
+
+  /// Activates the real phone microphone to capture and transcribe user queries.
+  Future<void> startListening() async {
+    if (_isMuted) return;
+
+    // Halt any active speech output
+    await _tts.stop();
+    _stopVoicePulseAnimation();
+    _lastRecognizedWords = '';
+
+    final available = await _initSpeech();
+    if (!available) {
+      dev.log('Speech recognition not available on this device',
+          name: 'VoiceAgent');
+      // Fallback: prompt for user input
+      updateState(VoiceAgentState.idle);
+      return;
+    }
+
+    updateState(VoiceAgentState.listening);
+
+    try {
+      await _speech.listen(
+        onResult: (result) {
+          _lastRecognizedWords = result.recognizedWords;
+
+          // Real-time streaming subtitles of user speech
+          emitTranscript(
+            VoiceAgentMessage(
+              id: 'user_live_query',
+              role: VoiceRole.user,
+              text: _lastRecognizedWords,
+              timestamp: DateTime.now(),
+              isFinal: result.finalResult,
+            ),
+          );
+
+          updateAudioLevel(0.4 + (0.6 * math.Random().nextDouble()));
+
+          if (result.finalResult) {
+            _onUserSpeechFinished();
+          }
+        },
+        listenOptions: SpeechListenOptions(
+          listenFor: const Duration(seconds: 30),
+          pauseFor: const Duration(seconds: 2),
+          cancelOnError: true,
+          partialResults: true,
+        ),
+      );
+    } catch (e) {
+      dev.log('Speech listen error: $e', name: 'VoiceAgent');
+      updateState(VoiceAgentState.idle);
+    }
+  }
+
+  /// Stops capturing microphone input and processes what was heard.
+  Future<void> stopListening() async {
+    try {
+      await _speech.stop();
+    } catch (_) {}
+    _onUserSpeechFinished();
+  }
+
+  void _onUserSpeechFinished() {
+    if (_state != VoiceAgentState.listening) return;
+
+    final query = _lastRecognizedWords.trim();
+    if (query.isEmpty) {
+      updateState(VoiceAgentState.idle);
+      return;
+    }
+
+    // Process the recognized query
+    sendText(query);
+  }
+
   /// Synthesizes speech out loud through the device speaker.
   Future<void> speak(String text) async {
     if (text.trim().isEmpty || _isMuted) return;
@@ -234,7 +355,6 @@ class VoiceAgentClient extends ChangeNotifier {
       await _tts.speak(text);
     } catch (e) {
       dev.log('VoiceAgent TTS error: $e', name: 'VoiceAgent');
-      // Fallback pulse if native TTS not supported on device
       _startVoicePulseAnimation();
       Future.delayed(Duration(milliseconds: math.max(1500, text.length * 70)),
           () {
@@ -376,15 +496,15 @@ class VoiceAgentClient extends ChangeNotifier {
     if (config.isRemote && _channel != null && _state.isConnected) {
       final formatted = protocol.formatAudioChunk(pcmBytes);
       _channel?.sink.add(formatted);
-    } else {
-      _triggerStandaloneTurn(
-          'I hear you speaking. How can I assist you today?');
     }
   }
 
   /// Manually triggers an interruption (barge-in) to cut off agent speaking.
   void interrupt() {
     _tts.stop();
+    try {
+      _speech.stop();
+    } catch (_) {}
     _stopVoicePulseAnimation();
     updateAudioLevel(0.0);
     updateState(VoiceAgentState.interrupted);
@@ -423,12 +543,63 @@ class VoiceAgentClient extends ChangeNotifier {
         _channel?.sink.add(msg);
       }
     } else {
-      _triggerStandaloneTurn(
-          'I am your voice agent. I can take notes, schedule meetings, make calls, and answer any questions.');
+      _processStandaloneQuery(text);
     }
   }
 
-  void _triggerStandaloneTurn(String replyText) {
+  void _processStandaloneQuery(String userQuery) {
+    final lower = userQuery.toLowerCase();
+
+    // Check if user query matches any registered action tools (Notes, Calendar, Phone, Orders)
+    if (lower.contains('note') && _tools.containsKey('create_note')) {
+      handleToolCall(
+        VoiceAgentToolCall(
+          id: DateTime.now().millisecondsSinceEpoch.toString(),
+          name: 'create_note',
+          arguments: {'title': 'Note', 'content': userQuery},
+        ),
+      );
+      return;
+    } else if ((lower.contains('call') || lower.contains('dial')) &&
+        _tools.containsKey('make_phone_call')) {
+      handleToolCall(
+        VoiceAgentToolCall(
+          id: DateTime.now().millisecondsSinceEpoch.toString(),
+          name: 'make_phone_call',
+          arguments: {'target': userQuery, 'is_phone_number': false},
+        ),
+      );
+      return;
+    } else if ((lower.contains('calendar') ||
+            lower.contains('meeting') ||
+            lower.contains('schedule')) &&
+        _tools.containsKey('schedule_calendar_event')) {
+      handleToolCall(
+        VoiceAgentToolCall(
+          id: DateTime.now().millisecondsSinceEpoch.toString(),
+          name: 'schedule_calendar_event',
+          arguments: {'title': userQuery, 'date_time': 'Tomorrow'},
+        ),
+      );
+      return;
+    }
+
+    // Natural conversation responder
+    String reply;
+    if (lower.contains('hello') || lower.contains('hi')) {
+      reply = "Hello! I am listening. What would you like me to do?";
+    } else if (lower.contains('who are you') || lower.contains('your name')) {
+      reply =
+          "I am your voice action agent. I can take notes, schedule meetings, make phone calls, or answer your queries.";
+    } else if (lower.contains('how are you')) {
+      reply = "I'm doing great and ready to assist you. Tell me what you need!";
+    } else if (lower.contains('thank')) {
+      reply = "You're very welcome! Let me know if you need anything else.";
+    } else {
+      reply =
+          "I heard you say: $userQuery. How would you like me to assist with this?";
+    }
+
     Future.delayed(const Duration(milliseconds: 600), () {
       if (_state == VoiceAgentState.disconnected) return;
 
@@ -436,12 +607,12 @@ class VoiceAgentClient extends ChangeNotifier {
         VoiceAgentMessage(
           id: DateTime.now().microsecondsSinceEpoch.toString(),
           role: VoiceRole.assistant,
-          text: replyText,
+          text: reply,
           timestamp: DateTime.now(),
         ),
       );
       updateState(VoiceAgentState.speaking);
-      speak(replyText);
+      speak(reply);
     });
   }
 
@@ -461,6 +632,9 @@ class VoiceAgentClient extends ChangeNotifier {
     _isMuted = muted;
     if (muted) {
       _tts.stop();
+      try {
+        _speech.stop();
+      } catch (_) {}
     }
     if (!_isDisposed) {
       notifyListeners();
@@ -511,6 +685,9 @@ class VoiceAgentClient extends ChangeNotifier {
     _reconnectTimer?.cancel();
     _wavePulseTimer?.cancel();
     _tts.stop();
+    try {
+      await _speech.stop();
+    } catch (_) {}
     await _channelSubscription?.cancel();
     await _channel?.sink.close();
     _channel = null;
@@ -555,6 +732,9 @@ class VoiceAgentClient extends ChangeNotifier {
     _reconnectTimer?.cancel();
     _wavePulseTimer?.cancel();
     _tts.stop();
+    try {
+      _speech.stop();
+    } catch (_) {}
     _channelSubscription?.cancel();
     _channel?.sink.close();
     _channel = null;

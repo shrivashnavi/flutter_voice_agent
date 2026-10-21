@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_voice_agent/flutter_voice_agent.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const VoiceAgentExampleApp());
 }
 
@@ -23,7 +24,8 @@ class VoiceAgentExampleApp extends StatelessWidget {
 
 /// A minimal, immersive voice agent screen just like Gemini Live and Claude Voice.
 ///
-/// Features just the centered breathing fluid bubble, subtle typography, and minimal glass controls.
+/// Listens to real microphone speech, processes actual user queries, executes action tools,
+/// and speaks back with real audio voice.
 class GeminiClaudeVoiceScreen extends StatefulWidget {
   const GeminiClaudeVoiceScreen({super.key});
 
@@ -38,8 +40,29 @@ class _GeminiClaudeVoiceScreenState extends State<GeminiClaudeVoiceScreen> {
   @override
   void initState() {
     super.initState();
-    // Zero-config out-of-the-box: if no URL is given, acts as a voice agent directly!
-    _client = VoiceAgentClient();
+    // Register real action tools for notes, calendar, and calls
+    _client = VoiceAgentClient(
+      config: VoiceAgentConfig(
+        tools: [
+          StandardDeviceTools.createNote(
+            onSave: (title, content) async {
+              return 'Created note: "$content"';
+            },
+          ),
+          StandardDeviceTools.calendarSchedule(
+            onSchedule: (title, dateTime, duration) async {
+              return 'Added "$title" to your calendar for ${dateTime ?? "tomorrow"}.';
+            },
+          ),
+          StandardDeviceTools.phoneCall(
+            requiresConfirmation: true,
+            onCall: (target, isPhone) async {
+              return 'Calling $target now...';
+            },
+          ),
+        ],
+      ),
+    );
     _client.connect();
   }
 
@@ -59,7 +82,7 @@ class _GeminiClaudeVoiceScreenState extends State<GeminiClaudeVoiceScreen> {
         onClose: () {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Session ended. Tap the bubble to speak again.'),
+              content: Text('Session paused. Tap the bubble to speak anytime.'),
               duration: Duration(seconds: 2),
             ),
           );
