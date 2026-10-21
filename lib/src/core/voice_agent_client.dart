@@ -6,6 +6,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../agent/voice_agent_intent_engine.dart';
 import '../agent/voice_agent_tool.dart';
 import '../protocol/default_json_protocol.dart';
 import '../protocol/voice_agent_protocol.dart';
@@ -397,11 +398,34 @@ class VoiceAgentClient extends ChangeNotifier {
         error: 'Tool "${call.name}" is not registered on this client.',
       );
       _sendToolResult(notFoundResult);
+      final msg = 'Tool "${call.name.replaceAll('_', ' ')}" is not available.';
+      emitTranscript(
+        VoiceAgentMessage(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          role: VoiceRole.assistant,
+          text: msg,
+          timestamp: DateTime.now(),
+        ),
+      );
+      updateState(VoiceAgentState.speaking);
+      await speak(msg);
       return;
     }
 
     if (tool.requiresConfirmation) {
       _pendingConfirmation = call;
+      final prompt = tool.confirmationMessage ??
+          'Should I proceed with ${call.name.replaceAll('_', ' ')}?';
+      emitTranscript(
+        VoiceAgentMessage(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          role: VoiceRole.assistant,
+          text: prompt,
+          timestamp: DateTime.now(),
+        ),
+      );
+      updateState(VoiceAgentState.speaking);
+      await speak(prompt);
       if (!_isDisposed) {
         notifyListeners();
       }
@@ -414,6 +438,7 @@ class VoiceAgentClient extends ChangeNotifier {
   /// Confirms or cancels a pending tool call requiring user authorization.
   Future<void> confirmTool(VoiceAgentToolCall call, bool isConfirmed) async {
     if (_pendingConfirmation?.id != call.id) return;
+    final targetCall = _pendingConfirmation!;
     _pendingConfirmation = null;
     if (!_isDisposed) {
       notifyListeners();
@@ -421,17 +446,27 @@ class VoiceAgentClient extends ChangeNotifier {
 
     if (!isConfirmed) {
       final cancelledResult = VoiceAgentToolResult(
-        toolCallId: call.id,
-        name: call.name,
+        toolCallId: targetCall.id,
+        name: targetCall.name,
         isSuccess: false,
-        error: 'User declined to authorize action "${call.name}".',
+        error: 'User declined to authorize action "${targetCall.name}".',
       );
       _sendToolResult(cancelledResult);
-      speak('Cancelled ${call.name}.');
+      final cancelMsg = 'Cancelled ${targetCall.name.replaceAll('_', ' ')}.';
+      emitTranscript(
+        VoiceAgentMessage(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          role: VoiceRole.assistant,
+          text: cancelMsg,
+          timestamp: DateTime.now(),
+        ),
+      );
+      updateState(VoiceAgentState.speaking);
+      await speak(cancelMsg);
       return;
     }
 
-    await executeTool(call.copyWith(isConfirmed: true));
+    await executeTool(targetCall.copyWith(isConfirmed: true));
   }
 
   /// Executes a registered tool and reports its result back to the server.
@@ -458,11 +493,23 @@ class VoiceAgentClient extends ChangeNotifier {
         isSuccess: true,
       );
       _sendToolResult(result);
-      speak(output.toString());
+
+      final replyText = output.toString();
+      emitTranscript(
+        VoiceAgentMessage(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          role: VoiceRole.assistant,
+          text: replyText,
+          timestamp: DateTime.now(),
+        ),
+      );
+      updateState(VoiceAgentState.speaking);
+      await speak(replyText);
       return result;
     } catch (e, stack) {
       dev.log('Error executing tool ${call.name}: $e',
           name: 'VoiceAgent', error: e, stackTrace: stack);
+      final errorMsg = 'Failed to execute ${call.name.replaceAll('_', ' ')}: $e';
       final result = VoiceAgentToolResult(
         toolCallId: call.id,
         name: call.name,
@@ -470,7 +517,16 @@ class VoiceAgentClient extends ChangeNotifier {
         error: e.toString(),
       );
       _sendToolResult(result);
-      speak('Sorry, failed to execute ${call.name}.');
+      emitTranscript(
+        VoiceAgentMessage(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          role: VoiceRole.assistant,
+          text: errorMsg,
+          timestamp: DateTime.now(),
+        ),
+      );
+      updateState(VoiceAgentState.speaking);
+      await speak(errorMsg);
       return result;
     }
   }
@@ -547,73 +603,42 @@ class VoiceAgentClient extends ChangeNotifier {
     }
   }
 
-  void _processStandaloneQuery(String userQuery) {
-    final lower = userQuery.toLowerCase();
+  Future<void> _processStandaloneQuery(String userQuery) async {
+    final intent = VoiceAgentIntentEngine.resolveIntent(
+      userQuery: userQuery,
+      availableTools: _tools,
+      pendingConfirmation: _pendingConfirmation,
+    );
 
-    // Check if user query matches any registered action tools (Notes, Calendar, Phone, Orders)
-    if (lower.contains('note') && _tools.containsKey('create_note')) {
-      handleToolCall(
-        VoiceAgentToolCall(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          name: 'create_note',
-          arguments: {'title': 'Note', 'content': userQuery},
-        ),
-      );
-      return;
-    } else if ((lower.contains('call') || lower.contains('dial')) &&
-        _tools.containsKey('make_phone_call')) {
-      handleToolCall(
-        VoiceAgentToolCall(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          name: 'make_phone_call',
-          arguments: {'target': userQuery, 'is_phone_number': false},
-        ),
-      );
-      return;
-    } else if ((lower.contains('calendar') ||
-            lower.contains('meeting') ||
-            lower.contains('schedule')) &&
-        _tools.containsKey('schedule_calendar_event')) {
-      handleToolCall(
-        VoiceAgentToolCall(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          name: 'schedule_calendar_event',
-          arguments: {'title': userQuery, 'date_time': 'Tomorrow'},
-        ),
+    // If answering an active confirmation
+    if (intent.isConfirmation && _pendingConfirmation != null) {
+      await confirmTool(
+        _pendingConfirmation!,
+        intent.confirmationValue ?? false,
       );
       return;
     }
 
-    // Natural conversation responder
-    String reply;
-    if (lower.contains('hello') || lower.contains('hi')) {
-      reply = "Hello! I am listening. What would you like me to do?";
-    } else if (lower.contains('who are you') || lower.contains('your name')) {
-      reply =
-          "I am your voice action agent. I can take notes, schedule meetings, make phone calls, or answer your queries.";
-    } else if (lower.contains('how are you')) {
-      reply = "I'm doing great and ready to assist you. Tell me what you need!";
-    } else if (lower.contains('thank')) {
-      reply = "You're very welcome! Let me know if you need anything else.";
-    } else {
-      reply =
-          "I heard you say: $userQuery. How would you like me to assist with this?";
+    // If user command resolved to an action tool
+    if (intent.hasToolCall) {
+      await handleToolCall(intent.toolCall!);
+      return;
     }
 
-    Future.delayed(const Duration(milliseconds: 600), () {
-      if (_state == VoiceAgentState.disconnected) return;
+    // Direct conversational, math, clock, or capabilities reply
+    final reply = intent.directReply ??
+        'I processed "$userQuery". How else can I assist?';
 
-      emitTranscript(
-        VoiceAgentMessage(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          role: VoiceRole.assistant,
-          text: reply,
-          timestamp: DateTime.now(),
-        ),
-      );
-      updateState(VoiceAgentState.speaking);
-      speak(reply);
-    });
+    emitTranscript(
+      VoiceAgentMessage(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        role: VoiceRole.assistant,
+        text: reply,
+        timestamp: DateTime.now(),
+      ),
+    );
+    updateState(VoiceAgentState.speaking);
+    await speak(reply);
   }
 
   /// Updates the normalized audio decibel level (0.0 to 1.0) for visualizer widgets.

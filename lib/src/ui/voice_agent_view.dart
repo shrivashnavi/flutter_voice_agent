@@ -234,7 +234,7 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                       _latestMessage != null &&
                       _latestMessage!.text.isNotEmpty)
                     Positioned(
-                      bottom: 120,
+                      bottom: client.pendingConfirmation != null ? 220 : 110,
                       left: 28,
                       right: 28,
                       child: AnimatedOpacity(
@@ -244,10 +244,10 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 20, vertical: 12),
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.07),
+                            color: Colors.white.withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.1)),
+                                color: Colors.white.withValues(alpha: 0.15)),
                           ),
                           child: Text(
                             _latestMessage!.text,
@@ -265,6 +265,85 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                           ),
+                        ),
+                      ),
+                    ),
+
+                  // 3b. Action Confirmation Modal Banner
+                  if (client.pendingConfirmation != null)
+                    Positioned(
+                      bottom: 96,
+                      left: 24,
+                      right: 24,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 20, vertical: 14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.95),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.amberAccent.withValues(alpha: 0.6),
+                            width: 1.5,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.amberAccent.withValues(alpha: 0.18),
+                              blurRadius: 18,
+                              spreadRadius: 2,
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Authorize: ${client.pendingConfirmation!.name.replaceAll('_', ' ').toUpperCase()}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    backgroundColor:
+                                        Colors.redAccent.withValues(alpha: 0.2),
+                                    foregroundColor: Colors.redAccent,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 16, vertical: 8),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.close_rounded, size: 18),
+                                  label: const Text('Cancel'),
+                                  onPressed: () => client.confirmTool(
+                                      client.pendingConfirmation!, false),
+                                ),
+                                const SizedBox(width: 16),
+                                ElevatedButton.icon(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF10B981),
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 20, vertical: 8),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                  ),
+                                  icon:
+                                      const Icon(Icons.check_rounded, size: 18),
+                                  label: const Text('Confirm'),
+                                  onPressed: () => client.confirmTool(
+                                      client.pendingConfirmation!, true),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ),

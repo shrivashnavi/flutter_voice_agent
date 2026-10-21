@@ -4,6 +4,7 @@ library;
 
 // Agentic Function Calling & Tools
 export 'src/agent/standard_device_tools.dart';
+export 'src/agent/voice_agent_intent_engine.dart';
 export 'src/agent/voice_agent_tool.dart';
 
 // Core Models and Client

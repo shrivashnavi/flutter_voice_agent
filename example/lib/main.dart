@@ -22,10 +22,10 @@ class VoiceAgentExampleApp extends StatelessWidget {
   }
 }
 
-/// A minimal, immersive voice agent screen just like Gemini Live and Claude Voice.
+/// A minimal, immersive voice agent screen inspired by Gemini Live and Claude Voice.
 ///
-/// Listens to real microphone speech, processes actual user queries, executes action tools,
-/// and speaks back with real audio voice.
+/// Listens to real microphone speech, executes actions (Notes, Calendar, Calls,
+/// App Launcher, Orders, Navigation), and speaks back with real audio voice.
 class GeminiClaudeVoiceScreen extends StatefulWidget {
   const GeminiClaudeVoiceScreen({super.key});
 
@@ -40,7 +40,7 @@ class _GeminiClaudeVoiceScreenState extends State<GeminiClaudeVoiceScreen> {
   @override
   void initState() {
     super.initState();
-    // Register real action tools for notes, calendar, and calls
+    // Register real action tools for notes, calendar, calls, apps, and orders
     _client = VoiceAgentClient(
       config: VoiceAgentConfig(
         tools: [
@@ -55,9 +55,29 @@ class _GeminiClaudeVoiceScreenState extends State<GeminiClaudeVoiceScreen> {
             },
           ),
           StandardDeviceTools.phoneCall(
-            requiresConfirmation: true,
+            requiresConfirmation: false,
             onCall: (target, isPhone) async {
               return 'Calling $target now...';
+            },
+          ),
+          StandardDeviceTools.launchApp(
+            onLaunch: (appNameOrUrl) async {
+              return 'Opening $appNameOrUrl now.';
+            },
+          ),
+          StandardDeviceTools.placeOrder(
+            onPlaceOrder: (item, quantity, instructions) async {
+              return 'Order placed for $quantity x "$item". Estimated delivery is 30 minutes.';
+            },
+          ),
+          StandardDeviceTools.checkOrderStatus(
+            onCheck: (orderId) async {
+              return 'Order $orderId status: Out for delivery today by 4 PM.';
+            },
+          ),
+          StandardDeviceTools.appNavigation(
+            onNavigate: (destination) async {
+              return 'Navigating to $destination.';
             },
           ),
         ],

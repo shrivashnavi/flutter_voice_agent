@@ -101,7 +101,7 @@ class StandardDeviceTools {
   /// Tool that enables the agent to initiate phone calls to a contact or number.
   static VoiceAgentTool phoneCall({
     required Future<String> Function(String target, bool isPhoneNumber) onCall,
-    bool requiresConfirmation = true,
+    bool requiresConfirmation = false,
   }) {
     return VoiceAgentTool(
       name: 'make_phone_call',
@@ -154,6 +154,43 @@ class StandardDeviceTools {
       handler: (args) async {
         final orderId = args['order_id']?.toString() ?? '';
         return await onCheck(orderId);
+      },
+    );
+  }
+
+  /// Tool that enables the agent to place an order for items or services.
+  static VoiceAgentTool placeOrder({
+    required Future<String> Function(
+            String item, int quantity, String? instructions)
+        onPlaceOrder,
+  }) {
+    return VoiceAgentTool(
+      name: 'place_order',
+      description:
+          'Places a new order or purchase request for a specified item or service.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'item': {
+            'type': 'string',
+            'description': 'The name of the item or product to order.',
+          },
+          'quantity': {
+            'type': 'integer',
+            'description': 'The quantity of items to order (default 1).',
+          },
+          'instructions': {
+            'type': 'string',
+            'description': 'Optional delivery notes or special instructions.',
+          },
+        },
+        'required': ['item'],
+      },
+      handler: (args) async {
+        final item = args['item']?.toString() ?? 'Item';
+        final quantity = int.tryParse(args['quantity']?.toString() ?? '1') ?? 1;
+        final instructions = args['instructions']?.toString();
+        return await onPlaceOrder(item, quantity, instructions);
       },
     );
   }

@@ -80,6 +80,112 @@ void main() {
     });
   });
 
+  group('VoiceAgentIntentEngine Tests', () {
+    final tools = {
+      'create_note': StandardDeviceTools.createNote(
+        onSave: (title, content) async => 'Created note: "$content"',
+      ),
+      'open_application': StandardDeviceTools.launchApp(
+        onLaunch: (appName) async => 'Opening $appName now.',
+      ),
+      'make_phone_call': StandardDeviceTools.phoneCall(
+        onCall: (target, isPhone) async => 'Calling $target...',
+      ),
+      'schedule_calendar_event': StandardDeviceTools.calendarSchedule(
+        onSchedule: (title, time, dur) async => 'Scheduled $title',
+      ),
+      'place_order': StandardDeviceTools.placeOrder(
+        onPlaceOrder: (item, qty, inst) async => 'Ordered $qty x $item',
+      ),
+      'check_order_status': StandardDeviceTools.checkOrderStatus(
+        onCheck: (id) async => 'Status of $id',
+      ),
+    };
+
+    test('Resolves create note intent and extracts clean content', () {
+      final res = VoiceAgentIntentEngine.resolveIntent(
+        userQuery: 'take notes buy milk',
+        availableTools: tools,
+      );
+      expect(res.hasToolCall, isTrue);
+      expect(res.toolCall!.name, 'create_note');
+      expect(res.toolCall!.arguments['content'], 'buy milk');
+    });
+
+    test('Resolves open application intent', () {
+      final res = VoiceAgentIntentEngine.resolveIntent(
+        userQuery: 'open calendar',
+        availableTools: tools,
+      );
+      expect(res.hasToolCall, isTrue);
+      expect(res.toolCall!.name, 'open_application');
+      expect(res.toolCall!.arguments['target'], 'Calendar');
+    });
+
+    test('Resolves phone call intent with numeric digits', () {
+      final res = VoiceAgentIntentEngine.resolveIntent(
+        userQuery: 'call 9876543210',
+        availableTools: tools,
+      );
+      expect(res.hasToolCall, isTrue);
+      expect(res.toolCall!.name, 'make_phone_call');
+      expect(res.toolCall!.arguments['target'], '9876543210');
+      expect(res.toolCall!.arguments['is_phone_number'], isTrue);
+    });
+
+    test('Resolves place order intent with quantity', () {
+      final res = VoiceAgentIntentEngine.resolveIntent(
+        userQuery: 'order 2 pizzas',
+        availableTools: tools,
+      );
+      expect(res.hasToolCall, isTrue);
+      expect(res.toolCall!.name, 'place_order');
+      expect(res.toolCall!.arguments['item'], 'Pizzas');
+      expect(res.toolCall!.arguments['quantity'], 2);
+    });
+
+    test('Evaluates math addition query directly', () {
+      final res = VoiceAgentIntentEngine.resolveIntent(
+        userQuery: 'what is 25 plus 14',
+        availableTools: tools,
+      );
+      expect(res.hasReply, isTrue);
+      expect(res.directReply, contains('39'));
+    });
+
+    test('Resolves time query directly', () {
+      final res = VoiceAgentIntentEngine.resolveIntent(
+        userQuery: 'what time is it',
+        availableTools: tools,
+      );
+      expect(res.hasReply, isTrue);
+      expect(res.directReply, contains('The current time is'));
+    });
+
+    test('Resolves pending confirmation with yes and no', () {
+      const call = VoiceAgentToolCall(
+        id: 'call_1',
+        name: 'make_phone_call',
+        arguments: {'target': 'Mom'},
+      );
+      final resYes = VoiceAgentIntentEngine.resolveIntent(
+        userQuery: 'yes proceed',
+        availableTools: tools,
+        pendingConfirmation: call,
+      );
+      expect(resYes.isConfirmation, isTrue);
+      expect(resYes.confirmationValue, isTrue);
+
+      final resNo = VoiceAgentIntentEngine.resolveIntent(
+        userQuery: 'no cancel',
+        availableTools: tools,
+        pendingConfirmation: call,
+      );
+      expect(resNo.isConfirmation, isTrue);
+      expect(resNo.confirmationValue, isFalse);
+    });
+  });
+
   group('VoiceAgentConfig Big 5 Provider Tests', () {
     test('OpenAI Realtime preset configures correct URL and headers', () async {
       final config = VoiceAgentConfig.openAI(apiKey: 'sk-test12345');
