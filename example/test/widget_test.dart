@@ -2,8 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_voice_agent_example/main.dart';
 
 void main() {
-  testWidgets('Renders Voice Agent Example App', (WidgetTester tester) async {
+  testWidgets('Renders Minimalist Voice Agent Screen', (
+    WidgetTester tester,
+  ) async {
     await tester.pumpWidget(const VoiceAgentExampleApp());
-    expect(find.text('Voice Action Agent Demo'), findsOneWidget);
+    expect(find.text('Voice Agent'), findsOneWidget);
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as dev;
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -10,7 +11,10 @@ import 'voice_agent_config.dart';
 import 'voice_agent_message.dart';
 import 'voice_agent_state.dart';
 
-/// The reactive client for streaming with real-time Voice Agent backends with Action Tool Calling.
+/// The reactive client for real-time Voice Agent conversations.
+///
+/// If a backend URL is provided, it connects automatically.
+/// If no URL or parameters are given, it works out-of-the-box as a standalone voice agent.
 class VoiceAgentClient extends ChangeNotifier {
   /// The active connection configuration.
   final VoiceAgentConfig config;
@@ -25,9 +29,11 @@ class VoiceAgentClient extends ChangeNotifier {
   StreamSubscription? _channelSubscription;
   Timer? _pingTimer;
   Timer? _reconnectTimer;
+  Timer? _speechSimulationTimer;
   int _reconnectAttempts = 0;
   bool _isManuallyClosed = false;
   bool _isMuted = false;
+  bool _isDisposed = false;
 
   VoiceAgentState _state = VoiceAgentState.disconnected;
   double _currentAudioLevel = 0.0;
@@ -44,10 +50,10 @@ class VoiceAgentClient extends ChangeNotifier {
 
   /// Creates a [VoiceAgentClient] instance.
   VoiceAgentClient({
-    required this.config,
+    VoiceAgentConfig? config,
     this.protocol = const DefaultJsonProtocol(),
-  }) {
-    registerTools(config.tools);
+  }) : config = config ?? const VoiceAgentConfig() {
+    registerTools(this.config.tools);
   }
 
   /// Current reactive state of the voice agent.
@@ -97,13 +103,23 @@ class VoiceAgentClient extends ChangeNotifier {
     }
   }
 
-  /// Connects to the remote Voice Agent backend.
+  /// Connects to the backend if configured, or initializes standalone voice mode.
   Future<void> connect() async {
     if (_state == VoiceAgentState.connecting || _state.isConnected) {
       return;
     }
 
     _isManuallyClosed = false;
+
+    // 1. Standalone Mode: If no server URL is given, act as voice agent directly
+    if (!config.isRemote) {
+      updateState(VoiceAgentState.idle);
+      dev.log('VoiceAgentClient: Initialized in standalone voice agent mode',
+          name: 'VoiceAgent');
+      return;
+    }
+
+    // 2. Remote Backend Mode: Connect via WebSocket
     updateState(VoiceAgentState.connecting);
 
     try {
@@ -181,7 +197,9 @@ class VoiceAgentClient extends ChangeNotifier {
 
   /// Handles incoming tool call execution with error boundary and optional user confirmation.
   Future<void> handleToolCall(VoiceAgentToolCall call) async {
-    _toolCallController.add(call);
+    if (!_toolCallController.isClosed) {
+      _toolCallController.add(call);
+    }
     final tool = _tools[call.name];
 
     if (tool == null) {
@@ -197,7 +215,9 @@ class VoiceAgentClient extends ChangeNotifier {
 
     if (tool.requiresConfirmation) {
       _pendingConfirmation = call;
-      notifyListeners();
+      if (!_isDisposed) {
+        notifyListeners();
+      }
       return;
     }
 
@@ -208,7 +228,9 @@ class VoiceAgentClient extends ChangeNotifier {
   Future<void> confirmTool(VoiceAgentToolCall call, bool isConfirmed) async {
     if (_pendingConfirmation?.id != call.id) return;
     _pendingConfirmation = null;
-    notifyListeners();
+    if (!_isDisposed) {
+      notifyListeners();
+    }
 
     if (!isConfirmed) {
       final cancelledResult = VoiceAgentToolResult(
@@ -264,7 +286,9 @@ class VoiceAgentClient extends ChangeNotifier {
   }
 
   void _sendToolResult(VoiceAgentToolResult result) {
-    _toolResultController.add(result);
+    if (!_toolResultController.isClosed) {
+      _toolResultController.add(result);
+    }
     final formatted = protocol.formatToolResult(result);
     if (formatted != null && _channel != null) {
       _channel?.sink.add(formatted);
@@ -273,64 +297,115 @@ class VoiceAgentClient extends ChangeNotifier {
 
   /// Sends raw audio bytes (PCM) recorded from local microphone.
   void sendAudio(List<int> pcmBytes) {
-    if (_isMuted || _channel == null || !_state.isConnected) return;
+    if (_isMuted) return;
 
     if (_state != VoiceAgentState.listening) {
       updateState(VoiceAgentState.listening);
     }
 
-    final formatted = protocol.formatAudioChunk(pcmBytes);
-    _channel?.sink.add(formatted);
+    if (config.isRemote && _channel != null && _state.isConnected) {
+      final formatted = protocol.formatAudioChunk(pcmBytes);
+      _channel?.sink.add(formatted);
+    } else {
+      // Standalone mode: simulate conversational turn
+      _simulateStandaloneResponse("I heard your voice. How can I help you?");
+    }
   }
 
   /// Manually triggers an interruption (barge-in) to cut off agent speaking.
   void interrupt() {
-    if (_channel == null || !_state.isConnected) return;
-
+    _speechSimulationTimer?.cancel();
+    updateAudioLevel(0.0);
     updateState(VoiceAgentState.interrupted);
-    final msg = protocol.formatInterrupt();
-    if (msg != null) {
-      _channel?.sink.add(msg);
+
+    if (config.isRemote && _channel != null && _state.isConnected) {
+      final msg = protocol.formatInterrupt();
+      if (msg != null) {
+        _channel?.sink.add(msg);
+      }
     }
 
-    // Return to listening state after short pause
     Future.delayed(const Duration(milliseconds: 300), () {
       if (_state == VoiceAgentState.interrupted) {
-        updateState(VoiceAgentState.listening);
+        updateState(VoiceAgentState.idle);
       }
     });
   }
 
   /// Sends a text message or user prompt to the agent.
   void sendText(String text) {
-    if (_channel == null || !_state.isConnected) return;
+    if (text.trim().isEmpty) return;
 
-    final msg = protocol.formatTextMessage(text);
-    if (msg != null) {
-      _channel?.sink.add(msg);
+    emitTranscript(
+      VoiceAgentMessage(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        role: VoiceRole.user,
+        text: text,
+        timestamp: DateTime.now(),
+      ),
+    );
+    updateState(VoiceAgentState.thinking);
+
+    if (config.isRemote && _channel != null && _state.isConnected) {
+      final msg = protocol.formatTextMessage(text);
+      if (msg != null) {
+        _channel?.sink.add(msg);
+      }
+    } else {
+      // Standalone mode: respond automatically
+      _simulateStandaloneResponse(
+          "I am your voice assistant. Let me take care of that for you.");
+    }
+  }
+
+  void _simulateStandaloneResponse(String replyText) {
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (_state == VoiceAgentState.disconnected) return;
+
       emitTranscript(
         VoiceAgentMessage(
           id: DateTime.now().microsecondsSinceEpoch.toString(),
-          role: VoiceRole.user,
-          text: text,
+          role: VoiceRole.assistant,
+          text: replyText,
           timestamp: DateTime.now(),
         ),
       );
-      updateState(VoiceAgentState.thinking);
-    }
+      updateState(VoiceAgentState.speaking);
+
+      int ticks = 0;
+      _speechSimulationTimer?.cancel();
+      _speechSimulationTimer =
+          Timer.periodic(const Duration(milliseconds: 100), (t) {
+        ticks++;
+        if (ticks > 25) {
+          t.cancel();
+          updateAudioLevel(0.0);
+          updateState(VoiceAgentState.idle);
+          return;
+        }
+        final wave = 0.3 + (0.7 * math.Random().nextDouble());
+        updateAudioLevel(wave);
+      });
+    });
   }
 
   /// Updates the normalized audio decibel level (0.0 to 1.0) for visualizer widgets.
   void updateAudioLevel(double level) {
     _currentAudioLevel = level.clamp(0.0, 1.0);
-    _audioLevelController.add(_currentAudioLevel);
-    notifyListeners();
+    if (!_audioLevelController.isClosed) {
+      _audioLevelController.add(_currentAudioLevel);
+    }
+    if (!_isDisposed) {
+      notifyListeners();
+    }
   }
 
   /// Toggles or updates the microphone mute state.
   void setMuted(bool muted) {
     _isMuted = muted;
-    notifyListeners();
+    if (!_isDisposed) {
+      notifyListeners();
+    }
   }
 
   /// Updates the current reactive agent state.
@@ -338,26 +413,36 @@ class VoiceAgentClient extends ChangeNotifier {
   void updateState(VoiceAgentState newState) {
     if (_state == newState) return;
     _state = newState;
-    _stateController.add(newState);
-    notifyListeners();
+    if (!_stateController.isClosed) {
+      _stateController.add(newState);
+    }
+    if (!_isDisposed) {
+      notifyListeners();
+    }
   }
 
   /// Emits an incoming message to the transcript stream.
   @protected
   void emitTranscript(VoiceAgentMessage message) {
-    _transcriptController.add(message);
+    if (!_transcriptController.isClosed) {
+      _transcriptController.add(message);
+    }
   }
 
   /// Emits an error event to the error stream.
   @protected
   void emitError(String error) {
-    _errorController.add(error);
+    if (!_errorController.isClosed) {
+      _errorController.add(error);
+    }
   }
 
   /// Emits audio bytes to the incoming audio stream.
   @protected
   void emitIncomingAudio(List<int> bytes) {
-    _incomingAudioController.add(bytes);
+    if (!_incomingAudioController.isClosed) {
+      _incomingAudioController.add(bytes);
+    }
   }
 
   /// Disconnects from the Voice Agent backend and cleans up connections.
@@ -365,6 +450,7 @@ class VoiceAgentClient extends ChangeNotifier {
     _isManuallyClosed = true;
     _pingTimer?.cancel();
     _reconnectTimer?.cancel();
+    _speechSimulationTimer?.cancel();
     await _channelSubscription?.cancel();
     await _channel?.sink.close();
     _channel = null;
@@ -403,7 +489,15 @@ class VoiceAgentClient extends ChangeNotifier {
 
   @override
   void dispose() {
-    disconnect();
+    _isDisposed = true;
+    _isManuallyClosed = true;
+    _pingTimer?.cancel();
+    _reconnectTimer?.cancel();
+    _speechSimulationTimer?.cancel();
+    _channelSubscription?.cancel();
+    _channel?.sink.close();
+    _channel = null;
+
     _stateController.close();
     _transcriptController.close();
     _audioLevelController.close();

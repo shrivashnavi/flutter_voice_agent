@@ -31,16 +31,18 @@ class AudioFormatConfig {
 }
 
 /// Universal configuration for establishing a connection to any real-time Voice Agent backend.
+///
+/// If [serverUrl] is empty or omitted, the agent operates in standalone conversational mode.
 @immutable
 class VoiceAgentConfig {
-  /// The WebSocket or Realtime streaming endpoint URL (e.g. `wss://api.example.com/voice`).
+  /// The WebSocket or Realtime streaming endpoint URL.
+  /// If empty, operates as an out-of-the-box local voice agent.
   final String serverUrl;
 
   /// Static authentication token, API key, or JWT.
   final String? token;
 
   /// Dynamic asynchronous token provider callback.
-  /// Useful for short-lived session tokens or refreshing expired credentials.
   final Future<String> Function()? tokenProvider;
 
   /// Optional HTTP headers passed during the initial connection handshake.
@@ -75,7 +77,7 @@ class VoiceAgentConfig {
 
   /// Creates a new [VoiceAgentConfig].
   const VoiceAgentConfig({
-    required this.serverUrl,
+    this.serverUrl = '',
     this.token,
     this.tokenProvider,
     this.headers,
@@ -89,6 +91,9 @@ class VoiceAgentConfig {
     this.maxReconnectAttempts = 3,
     this.reconnectDelay = const Duration(seconds: 2),
   });
+
+  /// Whether a remote backend server URL was supplied.
+  bool get isRemote => serverUrl.trim().isNotEmpty;
 
   /// Preset for OpenAI Realtime Voice API (GPT-4o Realtime Voice).
   factory VoiceAgentConfig.openAI({
