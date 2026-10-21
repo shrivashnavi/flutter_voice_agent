@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:developer' as dev;
-
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -74,7 +73,7 @@ class VoiceAgentClient extends ChangeNotifier {
     }
 
     _isManuallyClosed = false;
-    _updateState(VoiceAgentState.connecting);
+    updateState(VoiceAgentState.connecting);
 
     try {
       final uri = await config.resolveUri();
@@ -84,15 +83,13 @@ class VoiceAgentClient extends ChangeNotifier {
 
       _channel = WebSocketChannel.connect(
         uri,
-        protocols: headers.isEmpty
-            ? null
-            : null, // headers handled via URL or underlying client
+        protocols: headers.isEmpty ? null : null,
       );
 
       await _channel?.ready;
 
       _reconnectAttempts = 0;
-      _updateState(VoiceAgentState.idle);
+      updateState(VoiceAgentState.idle);
 
       // Send initial handshake payload
       final handshake = protocol.formatHandshake(config);
@@ -103,14 +100,10 @@ class VoiceAgentClient extends ChangeNotifier {
       _startPingTimer();
       _listenToChannel();
     } catch (e, stack) {
-      dev.log(
-        'VoiceAgentClient connection error: $e',
-        name: 'VoiceAgent',
-        error: e,
-        stackTrace: stack,
-      );
-      _updateState(VoiceAgentState.error);
-      _errorController.add(e.toString());
+      dev.log('VoiceAgentClient connection error: $e',
+          name: 'VoiceAgent', error: e, stackTrace: stack);
+      updateState(VoiceAgentState.error);
+      emitError(e.toString());
       _scheduleReconnect();
     }
   }
@@ -123,22 +116,22 @@ class VoiceAgentClient extends ChangeNotifier {
         if (event == null) return;
 
         if (event is IncomingTranscriptEvent) {
-          _transcriptController.add(event.message);
+          emitTranscript(event.message);
         } else if (event is IncomingStateEvent) {
-          _updateState(event.state);
+          updateState(event.state);
         } else if (event is IncomingAudioEvent) {
-          _incomingAudioController.add(event.audioBytes);
+          emitIncomingAudio(event.audioBytes);
           if (_state != VoiceAgentState.speaking) {
-            _updateState(VoiceAgentState.speaking);
+            updateState(VoiceAgentState.speaking);
           }
         } else if (event is IncomingErrorEvent) {
-          _errorController.add(event.message);
+          emitError(event.message);
         }
       },
       onError: (error) {
         dev.log('VoiceAgentClient stream error: $error', name: 'VoiceAgent');
-        _updateState(VoiceAgentState.error);
-        _errorController.add(error.toString());
+        updateState(VoiceAgentState.error);
+        emitError(error.toString());
         _scheduleReconnect();
       },
       onDone: () {
@@ -146,7 +139,7 @@ class VoiceAgentClient extends ChangeNotifier {
         if (!_isManuallyClosed) {
           _scheduleReconnect();
         } else {
-          _updateState(VoiceAgentState.disconnected);
+          updateState(VoiceAgentState.disconnected);
         }
       },
       cancelOnError: true,
@@ -158,7 +151,7 @@ class VoiceAgentClient extends ChangeNotifier {
     if (_isMuted || _channel == null || !_state.isConnected) return;
 
     if (_state != VoiceAgentState.listening) {
-      _updateState(VoiceAgentState.listening);
+      updateState(VoiceAgentState.listening);
     }
 
     final formatted = protocol.formatAudioChunk(pcmBytes);
@@ -169,7 +162,7 @@ class VoiceAgentClient extends ChangeNotifier {
   void interrupt() {
     if (_channel == null || !_state.isConnected) return;
 
-    _updateState(VoiceAgentState.interrupted);
+    updateState(VoiceAgentState.interrupted);
     final msg = protocol.formatInterrupt();
     if (msg != null) {
       _channel?.sink.add(msg);
@@ -178,7 +171,7 @@ class VoiceAgentClient extends ChangeNotifier {
     // Return to listening state after short pause
     Future.delayed(const Duration(milliseconds: 300), () {
       if (_state == VoiceAgentState.interrupted) {
-        _updateState(VoiceAgentState.listening);
+        updateState(VoiceAgentState.listening);
       }
     });
   }
@@ -190,7 +183,7 @@ class VoiceAgentClient extends ChangeNotifier {
     final msg = protocol.formatTextMessage(text);
     if (msg != null) {
       _channel?.sink.add(msg);
-      _transcriptController.add(
+      emitTranscript(
         VoiceAgentMessage(
           id: DateTime.now().microsecondsSinceEpoch.toString(),
           role: VoiceRole.user,
@@ -198,7 +191,7 @@ class VoiceAgentClient extends ChangeNotifier {
           timestamp: DateTime.now(),
         ),
       );
-      _updateState(VoiceAgentState.thinking);
+      updateState(VoiceAgentState.thinking);
     }
   }
 
@@ -215,6 +208,33 @@ class VoiceAgentClient extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Updates the current reactive agent state.
+  @protected
+  void updateState(VoiceAgentState newState) {
+    if (_state == newState) return;
+    _state = newState;
+    _stateController.add(newState);
+    notifyListeners();
+  }
+
+  /// Emits an incoming message to the transcript stream.
+  @protected
+  void emitTranscript(VoiceAgentMessage message) {
+    _transcriptController.add(message);
+  }
+
+  /// Emits an error event to the error stream.
+  @protected
+  void emitError(String error) {
+    _errorController.add(error);
+  }
+
+  /// Emits audio bytes to the incoming audio stream.
+  @protected
+  void emitIncomingAudio(List<int> bytes) {
+    _incomingAudioController.add(bytes);
+  }
+
   /// Disconnects from the Voice Agent backend and cleans up connections.
   Future<void> disconnect() async {
     _isManuallyClosed = true;
@@ -223,14 +243,7 @@ class VoiceAgentClient extends ChangeNotifier {
     await _channelSubscription?.cancel();
     await _channel?.sink.close();
     _channel = null;
-    _updateState(VoiceAgentState.disconnected);
-  }
-
-  void _updateState(VoiceAgentState newState) {
-    if (_state == newState) return;
-    _state = newState;
-    _stateController.add(newState);
-    notifyListeners();
+    updateState(VoiceAgentState.disconnected);
   }
 
   void _startPingTimer() {
@@ -253,13 +266,13 @@ class VoiceAgentClient extends ChangeNotifier {
 
     if (_reconnectAttempts < config.maxReconnectAttempts) {
       _reconnectAttempts++;
-      _updateState(VoiceAgentState.connecting);
+      updateState(VoiceAgentState.connecting);
       _reconnectTimer?.cancel();
       _reconnectTimer = Timer(config.reconnectDelay, () {
         connect();
       });
     } else {
-      _updateState(VoiceAgentState.disconnected);
+      updateState(VoiceAgentState.disconnected);
     }
   }
 

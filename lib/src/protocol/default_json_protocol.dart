@@ -81,13 +81,12 @@ class DefaultJsonProtocol extends VoiceAgentProtocol {
           final role = roleStr == 'user'
               ? VoiceRole.user
               : roleStr == 'system'
-              ? VoiceRole.system
-              : VoiceRole.assistant;
+                  ? VoiceRole.system
+                  : VoiceRole.assistant;
 
           return IncomingTranscriptEvent(
             VoiceAgentMessage(
-              id:
-                  decoded['id']?.toString() ??
+              id: decoded['id']?.toString() ??
                   DateTime.now().microsecondsSinceEpoch.toString(),
               role: role,
               text: decoded['text'] ?? decoded['content'] ?? '',

@@ -26,13 +26,36 @@ void main() {
       final headers = await config.resolveHeaders();
       expect(headers['Authorization'], 'Bearer test_token_abc');
     });
+
+    test('Hugging Face Space config formats WebSocket URL properly', () async {
+      final config = VoiceAgentConfig.huggingFaceSpace(
+        spaceName: 'deepmind/voice-bot',
+        hfToken: 'hf_test123',
+      );
+
+      expect(config.serverUrl, 'wss://deepmind-voice-bot.hf.space/ws');
+      final headers = await config.resolveHeaders();
+      expect(headers['Authorization'], 'Bearer hf_test123');
+    });
+  });
+
+  group('HuggingFaceConfig Tests', () {
+    test('Defaults to Meta-Llama-3 and Whisper', () {
+      const hfConfig = HuggingFaceConfig(apiKey: 'hf_sample_key');
+      expect(hfConfig.llmModel, 'meta-llama/Meta-Llama-3-8B-Instruct');
+      expect(hfConfig.sttModel, 'openai/whisper-large-v3-turbo');
+      expect(hfConfig.ttsModel, 'facebook/mms-tts-eng');
+      expect(hfConfig.effectiveBaseUrl,
+          'https://router.huggingface.co/hf-inference');
+    });
   });
 
   group('VoiceAgentProtocol Tests', () {
     const protocol = DefaultJsonProtocol();
 
     test('Parses transcript incoming JSON', () {
-      const rawJson = '{"type":"transcript","role":"assistant","text":"Hello, how can I help?"}';
+      const rawJson =
+          '{"type":"transcript","role":"assistant","text":"Hello, how can I help?"}';
       final event = protocol.parseIncoming(rawJson);
 
       expect(event, isA<IncomingTranscriptEvent>());

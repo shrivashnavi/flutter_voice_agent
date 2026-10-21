@@ -21,7 +21,11 @@ class AudioFormatConfig {
 
   /// Serializes audio config to a map for network handshakes.
   Map<String, dynamic> toMap() {
-    return {'sample_rate': sampleRate, 'channels': channels, 'format': format};
+    return {
+      'sample_rate': sampleRate,
+      'channels': channels,
+      'format': format,
+    };
   }
 }
 
@@ -81,6 +85,40 @@ class VoiceAgentConfig {
     this.reconnectDelay = const Duration(seconds: 2),
   });
 
+  /// Factory constructor for connecting to a real-time Hugging Face Space running WebSockets.
+  ///
+  /// [spaceName] can be formatted as `username/space-name` or `https://username-space-name.hf.space`.
+  factory VoiceAgentConfig.huggingFaceSpace({
+    required String spaceName,
+    String? hfToken,
+    String wsPath = '/ws',
+    Map<String, dynamic>? metadata,
+  }) {
+    String host;
+    if (spaceName.startsWith('http://') || spaceName.startsWith('https://')) {
+      final uri = Uri.parse(spaceName);
+      host = uri.host;
+    } else {
+      final normalized =
+          spaceName.replaceAll('/', '-').replaceAll('_', '-').toLowerCase();
+      host = '$normalized.hf.space';
+    }
+
+    final path = wsPath.startsWith('/') ? wsPath : '/$wsPath';
+    final serverUrl = 'wss://$host$path';
+
+    return VoiceAgentConfig(
+      serverUrl: serverUrl,
+      token: hfToken,
+      headers: hfToken != null ? {'Authorization': 'Bearer $hfToken'} : null,
+      metadata: {
+        'provider': 'hugging_face_space',
+        'space': spaceName,
+        ...?metadata,
+      },
+    );
+  }
+
   /// Asynchronously resolves the full URI including resolved query parameters and token.
   Future<Uri> resolveUri() async {
     final baseUri = Uri.parse(serverUrl);
@@ -90,7 +128,6 @@ class VoiceAgentConfig {
       params.addAll(queryParameters!);
     }
 
-    // Attach token if present and not already specified
     if (token != null && !params.containsKey('token')) {
       params['token'] = token!;
     } else if (tokenProvider != null && !params.containsKey('token')) {

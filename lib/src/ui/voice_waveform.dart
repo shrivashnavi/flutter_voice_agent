@@ -77,9 +77,9 @@ class _VoiceWaveformVisualizerState extends State<VoiceWaveformVisualizer>
               final minHeight = widget.height * 0.15;
               final dynamicHeight = widget.isPlaying
                   ? minHeight +
-                        (wave *
-                            (widget.height - minHeight) *
-                            math.max(0.25, widget.audioLevel))
+                      (wave *
+                          (widget.height - minHeight) *
+                          math.max(0.25, widget.audioLevel))
                   : minHeight;
 
               return Container(

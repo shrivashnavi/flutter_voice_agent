@@ -182,15 +182,14 @@ class _OrbPainter extends CustomPainter {
     final rippleRadius =
         baseRadius + (math.sin(progress * 2 * math.pi) * 6) + dynamicBoost;
     final ripplePaint = Paint()
-      ..shader =
-          RadialGradient(
-            colors: [
-              secondaryColor.withValues(alpha: 0.35),
-              primaryColor.withValues(alpha: 0.0),
-            ],
-          ).createShader(
-            Rect.fromCircle(center: center, radius: rippleRadius + 12),
-          );
+      ..shader = RadialGradient(
+        colors: [
+          secondaryColor.withValues(alpha: 0.35),
+          primaryColor.withValues(alpha: 0.0),
+        ],
+      ).createShader(
+        Rect.fromCircle(center: center, radius: rippleRadius + 12),
+      );
     canvas.drawCircle(center, rippleRadius + 12, ripplePaint);
 
     // 3. Fluid morphing core orb
@@ -231,17 +230,16 @@ class _OrbPainter extends CustomPainter {
 
     // 4. Center shine highlight
     final shinePaint = Paint()
-      ..shader =
-          RadialGradient(
-            center: const Alignment(-0.3, -0.3),
-            radius: 0.7,
-            colors: [
-              Colors.white.withValues(alpha: 0.65),
-              Colors.white.withValues(alpha: 0.0),
-            ],
-          ).createShader(
-            Rect.fromCircle(center: center, radius: effectiveRadius * 0.7),
-          );
+      ..shader = RadialGradient(
+        center: const Alignment(-0.3, -0.3),
+        radius: 0.7,
+        colors: [
+          Colors.white.withValues(alpha: 0.65),
+          Colors.white.withValues(alpha: 0.0),
+        ],
+      ).createShader(
+        Rect.fromCircle(center: center, radius: effectiveRadius * 0.7),
+      );
     canvas.drawCircle(center, effectiveRadius * 0.7, shinePaint);
   }
 

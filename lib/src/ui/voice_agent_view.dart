@@ -127,8 +127,7 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
         final isMuted = client.isMuted;
 
         return Container(
-          decoration:
-              widget.backgroundDecoration ??
+          decoration: widget.backgroundDecoration ??
               const BoxDecoration(
                 gradient: LinearGradient(
                   colors: [Color(0xFF0F172A), Color(0xFF020617)],
@@ -159,8 +158,7 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                       _buildStateBadge(state),
                       IconButton(
                         icon: const Icon(Icons.close, color: Colors.white70),
-                        onPressed:
-                            widget.onClose ??
+                        onPressed: widget.onClose ??
                             () => Navigator.of(context).maybePop(),
                       ),
                     ],

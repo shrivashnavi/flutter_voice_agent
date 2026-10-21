@@ -36,13 +36,30 @@ class DemoHomeScreen extends StatefulWidget {
 }
 
 class _DemoHomeScreenState extends State<DemoHomeScreen> {
-  late final VoiceAgentClient _client;
-  final TextEditingController _urlController = TextEditingController(
+  VoiceAgentClient? _client;
+  int _activeBackendIndex = 0; // 0: Simulator, 1: WebSocket, 2: Hugging Face
+
+  // WebSocket Controllers
+  final TextEditingController _wsUrlController = TextEditingController(
     text: 'wss://echo.websocket.events',
   );
-  final TextEditingController _tokenController = TextEditingController(
+  final TextEditingController _wsTokenController = TextEditingController(
     text: 'demo_token_123',
   );
+
+  // Hugging Face Controllers
+  final TextEditingController _hfTokenController = TextEditingController(
+    text: '',
+  );
+  String _selectedHfModel = 'meta-llama/Meta-Llama-3-8B-Instruct';
+
+  final List<String> _hfModels = [
+    'meta-llama/Meta-Llama-3-8B-Instruct',
+    'mistralai/Mistral-7B-Instruct-v0.3',
+    'deepseek-ai/DeepSeek-R1-Distill-Qwen-8B',
+    'google/gemma-2-9b-it',
+    'Qwen/Qwen2.5-7B-Instruct',
+  ];
 
   bool _isSimulatorActive = true;
   Timer? _simulationTimer;
@@ -51,18 +68,45 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
   @override
   void initState() {
     super.initState();
-    _initializeClient();
+    _setupSimulator();
     _startAudioSimulator();
   }
 
-  void _initializeClient() {
+  void _setupSimulator() {
+    _client?.dispose();
     _client = VoiceAgentClient(
-      config: VoiceAgentConfig(
-        serverUrl: _urlController.text,
-        token: _tokenController.text,
-        metadata: const {'app': 'voice_agent_demo', 'environment': 'sandbox'},
+      config: const VoiceAgentConfig(
+        serverUrl: 'wss://echo.websocket.events',
+        metadata: {'mode': 'simulator'},
       ),
     );
+    setState(() {});
+  }
+
+  void _setupWebSocket() {
+    _client?.dispose();
+    _client = VoiceAgentClient(
+      config: VoiceAgentConfig(
+        serverUrl: _wsUrlController.text,
+        token: _wsTokenController.text.isNotEmpty
+            ? _wsTokenController.text
+            : null,
+      ),
+    );
+    _client?.connect();
+    setState(() {});
+  }
+
+  void _setupHuggingFace() {
+    _client?.dispose();
+    _client = HuggingFaceVoiceClient(
+      hfConfig: HuggingFaceConfig(
+        apiKey: _hfTokenController.text,
+        llmModel: _selectedHfModel,
+      ),
+    );
+    _client?.connect();
+    setState(() {});
   }
 
   void _startAudioSimulator() {
@@ -70,10 +114,11 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
     _simulationTimer = Timer.periodic(const Duration(milliseconds: 100), (
       timer,
     ) {
-      if (!_isSimulatorActive) return;
-      if (_client.state.isAudioActive) {
+      if (_client != null &&
+          _client!.state.isAudioActive &&
+          _isSimulatorActive) {
         final rand = 0.2 + (0.8 * math.Random().nextDouble());
-        _client.updateAudioLevel(rand);
+        _client!.updateAudioLevel(rand);
       }
     });
   }
@@ -81,35 +126,26 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
   @override
   void dispose() {
     _simulationTimer?.cancel();
-    _client.dispose();
-    _urlController.dispose();
-    _tokenController.dispose();
+    _client?.dispose();
+    _wsUrlController.dispose();
+    _wsTokenController.dispose();
+    _hfTokenController.dispose();
     super.dispose();
   }
 
-  void _simulateVoiceCycle() {
-    // Cycles through: listening -> thinking -> speaking -> idle
-    setState(() => _isSimulatorActive = true);
-    _client.updateAudioLevel(0.85);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Simulating conversational voice turn...'),
-        duration: Duration(seconds: 1),
-      ),
-    );
-  }
-
   void _launchTurnkeySheet() {
+    if (_client == null) return;
     VoiceAgentSheet.show(
       context: context,
-      controller: _client,
-      title: 'AI Companion',
+      controller: _client!,
+      title: _activeBackendIndex == 2 ? 'Hugging Face AI' : 'Voice Assistant',
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final client = _client;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Flutter Voice Agent Demo'),
@@ -122,38 +158,62 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // Interactive Glowing Orb Preview
-            const SizedBox(height: 12),
-            Center(
-              child: VoiceAgentOrb(
-                controller: _client,
-                size: 200,
-                onTap: () {
-                  if (_client.state == VoiceAgentState.speaking) {
-                    _client.interrupt();
-                  } else {
-                    _simulateVoiceCycle();
-                  }
-                },
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Waveform Visualizer
-            AnimatedBuilder(
-              animation: _client,
-              builder: (context, _) => VoiceWaveformVisualizer(
-                audioLevel: _client.currentAudioLevel,
-                isPlaying: true,
-                barCount: 7,
-                height: 36,
-                color: const Color(0xFF06B6D4),
-              ),
+            // Backend Selector Tabs
+            SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 0, label: Text('Simulator')),
+                ButtonSegment(value: 1, label: Text('WebSocket')),
+                ButtonSegment(value: 2, label: Text('🤗 Hugging Face')),
+              ],
+              selected: {_activeBackendIndex},
+              onSelectionChanged: (val) {
+                setState(() {
+                  _activeBackendIndex = val.first;
+                  if (_activeBackendIndex == 0) _setupSimulator();
+                  if (_activeBackendIndex == 1) _setupWebSocket();
+                  if (_activeBackendIndex == 2) _setupHuggingFace();
+                });
+              },
             ),
 
             const SizedBox(height: 28),
 
-            // Launch Full Turnkey UI Button
+            // Animated Glowing Orb
+            if (client != null)
+              Center(
+                child: VoiceAgentOrb(
+                  controller: client,
+                  size: 200,
+                  onTap: () {
+                    if (client.state == VoiceAgentState.speaking) {
+                      client.interrupt();
+                    } else if (_activeBackendIndex == 2) {
+                      client.sendText('Hello! Who are you?');
+                    } else {
+                      client.updateAudioLevel(0.8);
+                    }
+                  },
+                ),
+              ),
+
+            const SizedBox(height: 16),
+
+            // Waveform Visualizer
+            if (client != null)
+              AnimatedBuilder(
+                animation: client,
+                builder: (context, _) => VoiceWaveformVisualizer(
+                  audioLevel: client.currentAudioLevel,
+                  isPlaying: true,
+                  barCount: 7,
+                  height: 36,
+                  color: const Color(0xFF06B6D4),
+                ),
+              ),
+
+            const SizedBox(height: 24),
+
+            // Launch Full UI Button
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF06B6D4),
@@ -174,95 +234,177 @@ class _DemoHomeScreenState extends State<DemoHomeScreen> {
               ),
             ),
 
-            const SizedBox(height: 36),
+            const SizedBox(height: 32),
 
-            // Backend Connection Settings Card
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.05),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Backend Connection Settings',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
+            // Backend Settings Card
+            if (_activeBackendIndex == 2) ...[
+              // Hugging Face Card
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.amber.withValues(alpha: 0.3),
                   ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _urlController,
-                    decoration: InputDecoration(
-                      labelText: 'WebSocket URL',
-                      prefixIcon: const Icon(Icons.link),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Text('🤗', style: TextStyle(fontSize: 22)),
+                        SizedBox(width: 8),
+                        Text(
+                          'Hugging Face Model Configuration',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _tokenController,
-                    decoration: InputDecoration(
-                      labelText: 'Auth Token / API Key',
-                      prefixIcon: const Icon(Icons.key),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            _initializeClient();
-                            _client.connect();
-                          },
-                          icon: const Icon(Icons.power),
-                          label: const Text('Connect Live'),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _hfTokenController,
+                      decoration: InputDecoration(
+                        labelText: 'Hugging Face User Access Token (hf_...)',
+                        prefixIcon: const Icon(Icons.vpn_key),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => _client.disconnect(),
-                          icon: const Icon(Icons.power_off),
-                          label: const Text('Disconnect'),
+                    ),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      initialValue: _selectedHfModel,
+                      decoration: InputDecoration(
+                        labelText: 'Select Open-Source LLM',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                    ],
-                  ),
-                ],
+                      items: _hfModels.map((m) {
+                        return DropdownMenuItem(
+                          value: m,
+                          child: Text(m, style: const TextStyle(fontSize: 13)),
+                        );
+                      }).toList(),
+                      onChanged: (val) {
+                        if (val != null) setState(() => _selectedHfModel = val);
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.amber.shade700,
+                      ),
+                      onPressed: _setupHuggingFace,
+                      icon: const Icon(Icons.check, color: Colors.white),
+                      label: const Text(
+                        'Apply & Connect Model',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-
-            const SizedBox(height: 24),
-
-            // Audio Level Slider for testing animations
-            Text(
-              'Simulated Audio Decibel: ${(_simulatedAudioLevel * 100).toInt()}%',
-              style: const TextStyle(color: Colors.white70),
-            ),
-            Slider(
-              value: _simulatedAudioLevel,
-              min: 0.0,
-              max: 1.0,
-              onChanged: (val) {
-                setState(() {
-                  _simulatedAudioLevel = val;
-                  _isSimulatorActive = false;
-                  _client.updateAudioLevel(val);
-                });
-              },
-            ),
+            ] else if (_activeBackendIndex == 1) ...[
+              // WebSocket Card
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.1),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Custom WebSocket Settings',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _wsUrlController,
+                      decoration: InputDecoration(
+                        labelText: 'WebSocket URL',
+                        prefixIcon: const Icon(Icons.link),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _wsTokenController,
+                      decoration: InputDecoration(
+                        labelText: 'Auth Token / Key',
+                        prefixIcon: const Icon(Icons.key),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _setupWebSocket,
+                            child: const Text('Connect Live'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => client?.disconnect(),
+                            child: const Text('Disconnect'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              // Simulator Card
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.04),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      'Simulated Audio Decibel: ${(_simulatedAudioLevel * 100).toInt()}%',
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    Slider(
+                      value: _simulatedAudioLevel,
+                      min: 0.0,
+                      max: 1.0,
+                      onChanged: (val) {
+                        setState(() {
+                          _simulatedAudioLevel = val;
+                          _isSimulatorActive = false;
+                          client?.updateAudioLevel(val);
+                        });
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
       ),
