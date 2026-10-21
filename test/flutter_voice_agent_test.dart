@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_voice_agent/flutter_voice_agent.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('VoiceAgentTool Tests', () {
     test('Serializes tool to OpenAI/HuggingFace function schema', () {
       final tool = VoiceAgentTool(

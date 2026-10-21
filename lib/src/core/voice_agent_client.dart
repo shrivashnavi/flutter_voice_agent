@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as dev;
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../agent/voice_agent_tool.dart';
@@ -13,8 +14,8 @@ import 'voice_agent_state.dart';
 
 /// The reactive client for real-time Voice Agent conversations.
 ///
-/// If a backend URL is provided, it connects automatically.
-/// If no URL or parameters are given, it works out-of-the-box as a standalone voice agent.
+/// Features built-in speech synthesis (TTS) so the device speaks out loud with sound,
+/// automatic backend WebSocket routing, and seamless tool calling.
 class VoiceAgentClient extends ChangeNotifier {
   /// The active connection configuration.
   final VoiceAgentConfig config;
@@ -22,6 +23,7 @@ class VoiceAgentClient extends ChangeNotifier {
   /// The protocol adapter used to encode and decode WebSocket messages.
   final VoiceAgentProtocol protocol;
 
+  final FlutterTts _tts = FlutterTts();
   final Map<String, VoiceAgentTool> _tools = {};
   VoiceAgentToolCall? _pendingConfirmation;
 
@@ -29,7 +31,7 @@ class VoiceAgentClient extends ChangeNotifier {
   StreamSubscription? _channelSubscription;
   Timer? _pingTimer;
   Timer? _reconnectTimer;
-  Timer? _speechSimulationTimer;
+  Timer? _wavePulseTimer;
   int _reconnectAttempts = 0;
   bool _isManuallyClosed = false;
   bool _isMuted = false;
@@ -54,6 +56,30 @@ class VoiceAgentClient extends ChangeNotifier {
     this.protocol = const DefaultJsonProtocol(),
   }) : config = config ?? const VoiceAgentConfig() {
     registerTools(this.config.tools);
+    _initTts();
+  }
+
+  void _initTts() {
+    _tts.setStartHandler(() {
+      updateState(VoiceAgentState.speaking);
+      _startVoicePulseAnimation();
+    });
+
+    _tts.setCompletionHandler(() {
+      _stopVoicePulseAnimation();
+      updateState(VoiceAgentState.idle);
+    });
+
+    _tts.setCancelHandler(() {
+      _stopVoicePulseAnimation();
+      updateState(VoiceAgentState.idle);
+    });
+
+    _tts.setErrorHandler((msg) {
+      _stopVoicePulseAnimation();
+      dev.log('TTS Error: $msg', name: 'VoiceAgent');
+      updateState(VoiceAgentState.idle);
+    });
   }
 
   /// Current reactive state of the voice agent.
@@ -65,7 +91,7 @@ class VoiceAgentClient extends ChangeNotifier {
   /// Current audio volume level (0.0 to 1.0).
   double get currentAudioLevel => _currentAudioLevel;
 
-  /// Active tool call waiting for user confirmation (e.g. for payments, phone calls, orders).
+  /// Active tool call waiting for user confirmation.
   VoiceAgentToolCall? get pendingConfirmation => _pendingConfirmation;
 
   /// Stream of state transitions.
@@ -138,7 +164,6 @@ class VoiceAgentClient extends ChangeNotifier {
       _reconnectAttempts = 0;
       updateState(VoiceAgentState.idle);
 
-      // Send initial handshake payload
       final handshake = protocol.formatHandshake(config);
       if (handshake != null) {
         _channel?.sink.add(handshake);
@@ -164,6 +189,9 @@ class VoiceAgentClient extends ChangeNotifier {
 
         if (event is IncomingTranscriptEvent) {
           emitTranscript(event.message);
+          if (event.message.isAssistant && event.message.text.isNotEmpty) {
+            speak(event.message.text);
+          }
         } else if (event is IncomingStateEvent) {
           updateState(event.state);
         } else if (event is IncomingAudioEvent) {
@@ -193,6 +221,45 @@ class VoiceAgentClient extends ChangeNotifier {
       },
       cancelOnError: true,
     );
+  }
+
+  /// Synthesizes speech out loud through the device speaker.
+  Future<void> speak(String text) async {
+    if (text.trim().isEmpty || _isMuted) return;
+
+    try {
+      await _tts.stop();
+      await _tts.setPitch(1.0);
+      await _tts.setSpeechRate(0.5);
+      await _tts.speak(text);
+    } catch (e) {
+      dev.log('VoiceAgent TTS error: $e', name: 'VoiceAgent');
+      // Fallback pulse if native TTS not supported on device
+      _startVoicePulseAnimation();
+      Future.delayed(Duration(milliseconds: math.max(1500, text.length * 70)),
+          () {
+        _stopVoicePulseAnimation();
+        updateState(VoiceAgentState.idle);
+      });
+    }
+  }
+
+  void _startVoicePulseAnimation() {
+    _wavePulseTimer?.cancel();
+    _wavePulseTimer = Timer.periodic(const Duration(milliseconds: 80), (t) {
+      if (_state != VoiceAgentState.speaking) {
+        t.cancel();
+        updateAudioLevel(0.0);
+        return;
+      }
+      final wave = 0.35 + (0.65 * math.Random().nextDouble());
+      updateAudioLevel(wave);
+    });
+  }
+
+  void _stopVoicePulseAnimation() {
+    _wavePulseTimer?.cancel();
+    updateAudioLevel(0.0);
   }
 
   /// Handles incoming tool call execution with error boundary and optional user confirmation.
@@ -240,6 +307,7 @@ class VoiceAgentClient extends ChangeNotifier {
         error: 'User declined to authorize action "${call.name}".',
       );
       _sendToolResult(cancelledResult);
+      speak('Cancelled ${call.name}.');
       return;
     }
 
@@ -270,6 +338,7 @@ class VoiceAgentClient extends ChangeNotifier {
         isSuccess: true,
       );
       _sendToolResult(result);
+      speak(output.toString());
       return result;
     } catch (e, stack) {
       dev.log('Error executing tool ${call.name}: $e',
@@ -281,6 +350,7 @@ class VoiceAgentClient extends ChangeNotifier {
         error: e.toString(),
       );
       _sendToolResult(result);
+      speak('Sorry, failed to execute ${call.name}.');
       return result;
     }
   }
@@ -307,14 +377,15 @@ class VoiceAgentClient extends ChangeNotifier {
       final formatted = protocol.formatAudioChunk(pcmBytes);
       _channel?.sink.add(formatted);
     } else {
-      // Standalone mode: simulate conversational turn
-      _simulateStandaloneResponse("I heard your voice. How can I help you?");
+      _triggerStandaloneTurn(
+          'I hear you speaking. How can I assist you today?');
     }
   }
 
   /// Manually triggers an interruption (barge-in) to cut off agent speaking.
   void interrupt() {
-    _speechSimulationTimer?.cancel();
+    _tts.stop();
+    _stopVoicePulseAnimation();
     updateAudioLevel(0.0);
     updateState(VoiceAgentState.interrupted);
 
@@ -352,13 +423,12 @@ class VoiceAgentClient extends ChangeNotifier {
         _channel?.sink.add(msg);
       }
     } else {
-      // Standalone mode: respond automatically
-      _simulateStandaloneResponse(
-          "I am your voice assistant. Let me take care of that for you.");
+      _triggerStandaloneTurn(
+          'I am your voice agent. I can take notes, schedule meetings, make calls, and answer any questions.');
     }
   }
 
-  void _simulateStandaloneResponse(String replyText) {
+  void _triggerStandaloneTurn(String replyText) {
     Future.delayed(const Duration(milliseconds: 600), () {
       if (_state == VoiceAgentState.disconnected) return;
 
@@ -371,21 +441,7 @@ class VoiceAgentClient extends ChangeNotifier {
         ),
       );
       updateState(VoiceAgentState.speaking);
-
-      int ticks = 0;
-      _speechSimulationTimer?.cancel();
-      _speechSimulationTimer =
-          Timer.periodic(const Duration(milliseconds: 100), (t) {
-        ticks++;
-        if (ticks > 25) {
-          t.cancel();
-          updateAudioLevel(0.0);
-          updateState(VoiceAgentState.idle);
-          return;
-        }
-        final wave = 0.3 + (0.7 * math.Random().nextDouble());
-        updateAudioLevel(wave);
-      });
+      speak(replyText);
     });
   }
 
@@ -403,6 +459,9 @@ class VoiceAgentClient extends ChangeNotifier {
   /// Toggles or updates the microphone mute state.
   void setMuted(bool muted) {
     _isMuted = muted;
+    if (muted) {
+      _tts.stop();
+    }
     if (!_isDisposed) {
       notifyListeners();
     }
@@ -411,7 +470,7 @@ class VoiceAgentClient extends ChangeNotifier {
   /// Updates the current reactive agent state.
   @protected
   void updateState(VoiceAgentState newState) {
-    if (_state == newState) return;
+    if (_isDisposed || _state == newState) return;
     _state = newState;
     if (!_stateController.isClosed) {
       _stateController.add(newState);
@@ -450,7 +509,8 @@ class VoiceAgentClient extends ChangeNotifier {
     _isManuallyClosed = true;
     _pingTimer?.cancel();
     _reconnectTimer?.cancel();
-    _speechSimulationTimer?.cancel();
+    _wavePulseTimer?.cancel();
+    _tts.stop();
     await _channelSubscription?.cancel();
     await _channel?.sink.close();
     _channel = null;
@@ -493,7 +553,8 @@ class VoiceAgentClient extends ChangeNotifier {
     _isManuallyClosed = true;
     _pingTimer?.cancel();
     _reconnectTimer?.cancel();
-    _speechSimulationTimer?.cancel();
+    _wavePulseTimer?.cancel();
+    _tts.stop();
     _channelSubscription?.cancel();
     _channel?.sink.close();
     _channel = null;

@@ -8,13 +8,13 @@ import 'voice_agent_orb.dart';
 
 /// A sleek, minimalist voice agent screen inspired by Gemini Live and Claude Voice.
 ///
-/// Clean, immersive, distraction-free: just the organic fluid voice bubble,
-/// live subtle typography, and minimal glass controls.
+/// Features dynamic state indicators (Listening, Thinking, Speaking) with clear
+/// visual feedback and real audio voice output.
 class VoiceAgentView extends StatefulWidget {
   /// The reactive voice client controller.
   final VoiceAgentClient controller;
 
-  /// Optional custom title (e.g. "Gemini", "Claude", "Assistant").
+  /// Optional custom title.
   final String? title;
 
   /// Whether to show live subtitle transcripts. Defaults to true.
@@ -23,7 +23,7 @@ class VoiceAgentView extends StatefulWidget {
   /// Callback when user closes or exits the session.
   final VoidCallback? onClose;
 
-  /// Custom background decoration (defaults to deep OLED black/navy).
+  /// Custom background decoration.
   final BoxDecoration? backgroundDecoration;
 
   /// Creates a [VoiceAgentView].
@@ -58,6 +58,78 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
     super.dispose();
   }
 
+  Widget _buildStateBadge(VoiceAgentState state) {
+    Color badgeColor;
+    IconData badgeIcon;
+    String badgeText;
+
+    switch (state) {
+      case VoiceAgentState.listening:
+        badgeColor = const Color(0xFF10B981); // Emerald Green
+        badgeIcon = Icons.mic_rounded;
+        badgeText = 'Listening...';
+        break;
+      case VoiceAgentState.speaking:
+        badgeColor = const Color(0xFF8B5CF6); // Electric Violet
+        badgeIcon = Icons.volume_up_rounded;
+        badgeText = 'Speaking...';
+        break;
+      case VoiceAgentState.thinking:
+        badgeColor = const Color(0xFFF59E0B); // Amber
+        badgeIcon = Icons.auto_awesome_rounded;
+        badgeText = 'Thinking...';
+        break;
+      case VoiceAgentState.connecting:
+        badgeColor = const Color(0xFF6366F1);
+        badgeIcon = Icons.sync_rounded;
+        badgeText = 'Connecting...';
+        break;
+      case VoiceAgentState.error:
+        badgeColor = const Color(0xFFEF4444);
+        badgeIcon = Icons.error_outline_rounded;
+        badgeText = 'Error';
+        break;
+      default:
+        badgeColor = const Color(0xFF06B6D4); // Cyan
+        badgeIcon = Icons.touch_app_rounded;
+        badgeText = 'Tap bubble to talk';
+    }
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+      decoration: BoxDecoration(
+        color: badgeColor.withValues(alpha: 0.15),
+        borderRadius: BorderRadius.circular(24),
+        border:
+            Border.all(color: badgeColor.withValues(alpha: 0.45), width: 1.5),
+        boxShadow: [
+          BoxShadow(
+            color: badgeColor.withValues(alpha: 0.2),
+            blurRadius: 14,
+            spreadRadius: 1,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(badgeIcon, color: badgeColor, size: 18),
+          const SizedBox(width: 8),
+          Text(
+            badgeText,
+            style: TextStyle(
+              color: badgeColor,
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final client = widget.controller;
@@ -68,7 +140,6 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
         final state = client.state;
         final isMuted = client.isMuted;
         final isSpeaking = state == VoiceAgentState.speaking;
-        final isListening = state == VoiceAgentState.listening;
 
         return Scaffold(
           backgroundColor: Colors.transparent,
@@ -77,10 +148,10 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                 const BoxDecoration(
                   gradient: RadialGradient(
                     center: Alignment.center,
-                    radius: 1.1,
+                    radius: 1.15,
                     colors: [
-                      Color(0xFF0F172A), // Deep indigo navy center glow
-                      Color(0xFF030712), // Deep OLED black
+                      Color(0xFF0F172A), // Deep navy center glow
+                      Color(0xFF020617), // Deep OLED black
                     ],
                   ),
                 ),
@@ -88,7 +159,7 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  // 1. Top Bar: Minimal Status Pill & Close
+                  // 1. Top Bar
                   Positioned(
                     top: 16,
                     left: 20,
@@ -108,45 +179,9 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                           )
                         else
                           const SizedBox.shrink(),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.12)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  color: state == VoiceAgentState.listening
-                                      ? const Color(0xFF10B981)
-                                      : state == VoiceAgentState.speaking
-                                          ? const Color(0xFF8B5CF6)
-                                          : const Color(0xFF38BDF8),
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                state.displayLabel,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                         IconButton(
                           icon: const Icon(Icons.close,
-                              color: Colors.white60, size: 22),
+                              color: Colors.white60, size: 24),
                           onPressed: widget.onClose ??
                               () => Navigator.of(context).maybePop(),
                         ),
@@ -154,93 +189,120 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                     ),
                   ),
 
-                  // 2. Center: The Mesmerizing Fluid Bubble (Gemini/Claude style)
+                  // 2. Center: The Mesmerizing Fluid Bubble with overlay icon
                   Center(
-                    child: VoiceAgentOrb(
-                      controller: client,
-                      size: 260,
-                      onTap: () {
-                        if (isSpeaking) {
-                          client.interrupt();
-                        } else if (!isListening) {
-                          client.sendText('Hello, what can you do?');
-                        }
-                      },
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GestureDetector(
+                          onTap: () {
+                            if (isSpeaking) {
+                              client.interrupt();
+                            } else {
+                              client.sendText('Hello, who are you?');
+                            }
+                          },
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              VoiceAgentOrb(
+                                controller: client,
+                                size: 240,
+                              ),
+                              // Centered icon inside the bubble
+                              Icon(
+                                state == VoiceAgentState.listening
+                                    ? Icons.mic_rounded
+                                    : state == VoiceAgentState.speaking
+                                        ? Icons.graphic_eq_rounded
+                                        : state == VoiceAgentState.thinking
+                                            ? Icons.auto_awesome_rounded
+                                            : Icons.touch_app_rounded,
+                                color: Colors.white.withValues(alpha: 0.85),
+                                size: 38,
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 24),
+
+                        // Prominent, clear state pill right below the bubble
+                        _buildStateBadge(state),
+                      ],
                     ),
                   ),
 
-                  // 3. Subtitles: Clean, elegant typography fading in
+                  // 3. Subtitles: Real spoken words displayed prominently
                   if (widget.showTranscripts &&
                       _latestMessage != null &&
                       _latestMessage!.text.isNotEmpty)
                     Positioned(
                       bottom: 120,
-                      left: 32,
-                      right: 32,
+                      left: 28,
+                      right: 28,
                       child: AnimatedOpacity(
                         duration: const Duration(milliseconds: 300),
                         opacity: _latestMessage!.text.isNotEmpty ? 1.0 : 0.0,
-                        child: Text(
-                          _latestMessage!.text,
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: _latestMessage!.isUser
-                                ? Colors.white70
-                                : Colors.white,
-                            fontSize: 18,
-                            fontWeight: _latestMessage!.isUser
-                                ? FontWeight.normal
-                                : FontWeight.w500,
-                            height: 1.4,
-                            letterSpacing: 0.2,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 20, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.07),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.1)),
                           ),
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
+                          child: Text(
+                            _latestMessage!.text,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: _latestMessage!.isUser
+                                  ? const Color(0xFF94A3B8)
+                                  : Colors.white,
+                              fontSize: 16,
+                              fontWeight: _latestMessage!.isUser
+                                  ? FontWeight.normal
+                                  : FontWeight.w600,
+                              height: 1.4,
+                            ),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                     ),
 
-                  // 4. Bottom Controls: Minimalist Frosted Glass Pill
+                  // 4. Bottom Minimal Controls Pill
                   Positioned(
-                    bottom: 32,
+                    bottom: 28,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 10),
+                          horizontal: 20, vertical: 8),
                       decoration: BoxDecoration(
                         color: Colors.white.withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(40),
                         border: Border.all(
                             color: Colors.white.withValues(alpha: 0.15)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.4),
-                            blurRadius: 20,
-                            spreadRadius: 4,
-                          ),
-                        ],
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          // Mute Toggle
                           IconButton(
                             icon: Icon(
                               isMuted
                                   ? Icons.mic_off_rounded
                                   : Icons.mic_rounded,
                               color: isMuted ? Colors.redAccent : Colors.white,
-                              size: 26,
+                              size: 24,
                             ),
                             onPressed: () => client.setMuted(!isMuted),
                           ),
-                          const SizedBox(width: 16),
-                          // Tap to Interrupt or End
+                          const SizedBox(width: 14),
                           if (isSpeaking)
                             IconButton(
-                              icon: const Icon(
-                                  Icons.pause_circle_filled_rounded,
-                                  color: Colors.amberAccent,
-                                  size: 28),
+                              icon: const Icon(Icons.stop_circle_rounded,
+                                  color: Colors.amberAccent, size: 28),
                               onPressed: () => client.interrupt(),
                             )
                           else
