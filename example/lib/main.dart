@@ -53,7 +53,7 @@ class _GeminiClaudeVoiceScreenState extends State<GeminiClaudeVoiceScreen> {
             onSchedule: (title, dateTime, duration) async {
               return 'Added "$title" to your calendar for ${dateTime ?? "tomorrow"}.';
             },
-          ),
+          ),  
           StandardDeviceTools.phoneCall(
             requiresConfirmation: false,
             onCall: (target, isPhone) async {

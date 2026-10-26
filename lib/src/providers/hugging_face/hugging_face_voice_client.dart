@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:developer' as dev;
 import 'dart:math' as math;
+import 'dart:typed_data';
+
 import 'package:http/http.dart' as http;
 
 import '../../agent/voice_agent_tool.dart';
@@ -47,6 +49,11 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
         headers: {'Authorization': 'Bearer ${hfConfig.apiKey}'},
       );
 
+      if (response.statusCode == 401) {
+        emitError('Hugging Face rejected the access token (401).');
+        updateState(VoiceAgentState.error);
+        return;
+      }
       if (response.statusCode != 200) {
         dev.log('HuggingFace: API token returned status ${response.statusCode}',
             name: 'HuggingFaceVoice');
@@ -76,6 +83,8 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
       timestamp: now,
     );
     emitTranscript(userMessage);
+    // A yes/no answer to a pending tool confirmation resumes the paused turn.
+    if (resolveConfirmationFromText(text)) return;
     _conversationHistory.add({'role': 'user', 'content': text});
 
     updateState(VoiceAgentState.thinking);
@@ -99,9 +108,7 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
         // 3. Synthesize speech and play audio
         updateState(VoiceAgentState.speaking);
         await _synthesizeAndSpeak(assistantReply);
-      }
-
-      if (!_isCancelled) {
+      } else {
         updateState(VoiceAgentState.idle);
       }
     } catch (e, stack) {
@@ -129,7 +136,7 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
           'Authorization': 'Bearer ${hfConfig.apiKey}',
           'Content-Type': 'audio/wav',
         },
-        body: pcmBytes,
+        body: _pcmToWav(pcmBytes),
       );
 
       if (response.statusCode == 200) {
@@ -155,14 +162,28 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
   void interrupt() {
     _isCancelled = true;
     _speechSimulationTimer?.cancel();
-    updateAudioLevel(0.0);
-    updateState(VoiceAgentState.interrupted);
+    super.interrupt();
+  }
 
-    Future.delayed(const Duration(milliseconds: 300), () {
-      if (state == VoiceAgentState.interrupted) {
-        updateState(VoiceAgentState.idle);
-      }
-    });
+  /// Wraps raw PCM16 samples in a WAV header so Whisper can decode them.
+  List<int> _pcmToWav(List<int> pcm) {
+    final audio = config.audioConfig;
+    final byteRate = audio.sampleRate * audio.channels * 2;
+    final header = ByteData(44)
+      ..setUint32(0, 0x52494646) // RIFF
+      ..setUint32(4, 36 + pcm.length, Endian.little)
+      ..setUint32(8, 0x57415645) // WAVE
+      ..setUint32(12, 0x666d7420) // fmt
+      ..setUint32(16, 16, Endian.little)
+      ..setUint16(20, 1, Endian.little) // PCM
+      ..setUint16(22, audio.channels, Endian.little)
+      ..setUint32(24, audio.sampleRate, Endian.little)
+      ..setUint32(28, byteRate, Endian.little)
+      ..setUint16(32, audio.channels * 2, Endian.little)
+      ..setUint16(34, 16, Endian.little)
+      ..setUint32(36, 0x64617461) // data
+      ..setUint32(40, pcm.length, Endian.little);
+    return [...header.buffer.asUint8List(), ...pcm];
   }
 
   /// Executes LLM call and recurses if model requests tool calls.
@@ -171,9 +192,7 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
       return 'Action execution loop exceeded maximum depth.';
     }
 
-    final chatUrl = Uri.parse(
-      '${hfConfig.effectiveBaseUrl}/models/${hfConfig.llmModel}/v1/chat/completions',
-    );
+    final chatUrl = Uri.parse(hfConfig.chatCompletionsUrl);
 
     final messages = [
       {'role': 'system', 'content': hfConfig.systemPrompt},
@@ -241,7 +260,9 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
           arguments: parsedArguments,
         );
 
-        final result = await executeTool(call);
+        // The model phrases the outcome itself, so the raw output is not spoken.
+        final result = await handleToolCall(call, announce: false);
+        if (_isCancelled) return '';
         _conversationHistory.add(result.toToolMessage());
       }
 
@@ -253,9 +274,15 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
   }
 
   Future<void> _synthesizeAndSpeak(String text) async {
+    final ttsModel = hfConfig.ttsModel;
+    if (ttsModel == null) {
+      await speak(text);
+      return;
+    }
+
     try {
       final ttsUrl = Uri.parse(
-        '${hfConfig.effectiveBaseUrl}/models/${hfConfig.ttsModel}',
+        '${hfConfig.effectiveBaseUrl}/models/$ttsModel',
       );
 
       final ttsResponse = await _httpClient.post(
@@ -294,6 +321,9 @@ class HuggingFaceVoiceClient extends VoiceAgentClient {
     });
 
     await completer.future;
+    if (!_isCancelled) {
+      updateState(VoiceAgentState.idle);
+    }
   }
 
   @override

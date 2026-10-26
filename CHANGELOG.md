@@ -1,9 +1,11 @@
-## 0.0.1
+## 0.1.0
 
-* Initial release of `flutter_voice_agent`.
-* Real-time WebSocket streaming client with reconnect and heartbeat ping support.
-* Fluid animated `VoiceAgentOrb` (Siri / ChatGPT voice interface).
-* Dynamic `VoiceWaveformVisualizer` audio frequency bars.
-* Out-of-the-box `VoiceAgentView` full-screen container and `VoiceAgentSheet` modal bottom sheet.
-* Customizable `VoiceAgentProtocol` for adapting to custom backend schemas.
-* Built-in support for interruption (barge-in), subtitles, and audio decibel tracking.
+First public release.
+
+* Three modes with one API: standalone (on-device intent engine), Hugging Face (`HuggingFaceVoiceClient`), and WebSocket backends.
+* Wire protocols for OpenAI Realtime (`OpenAIRealtimeProtocol`), Gemini Live (`GeminiLiveProtocol`), and ElevenLabs Agents (`ElevenLabsProtocol`). The `VoiceAgentConfig.openAI`, `.gemini`, and `.elevenLabs` presets select them automatically.
+* Tool calling with `VoiceAgentTool` and `StandardDeviceTools` (notes, calendar, calls, orders, order status, app launch, navigation).
+* Confirmation for sensitive tools in every mode, answered by voice ("yes"/"no") or from the UI. `phoneCall` and `placeOrder` confirm by default.
+* WebSocket handshake headers are sent on native platforms. Query parameters, which can hold API keys, are kept out of logs.
+* Hugging Face mode uses the Inference Providers router for chat and the device voice for replies by default.
+* UI: `VoiceAgentView`, `VoiceAgentSheet`, `VoiceAgentFloatingOverlay`, `VoiceAgentOrb`, `VoiceWaveformVisualizer`.

@@ -1,5 +1,10 @@
 import 'package:flutter/foundation.dart';
 import '../agent/voice_agent_tool.dart';
+import '../protocol/default_json_protocol.dart';
+import '../protocol/elevenlabs_protocol.dart';
+import '../protocol/gemini_live_protocol.dart';
+import '../protocol/openai_realtime_protocol.dart';
+import '../protocol/voice_agent_protocol.dart';
 
 /// Audio streaming configuration parameters.
 @immutable
@@ -75,6 +80,15 @@ class VoiceAgentConfig {
   /// Delay between reconnection attempts. Defaults to 2 seconds.
   final Duration reconnectDelay;
 
+  /// Wire protocol for the backend. Presets set this for you; when null the
+  /// client uses its own protocol (the [DefaultJsonProtocol] by default).
+  final VoiceAgentProtocol? protocol;
+
+  /// Whether final assistant replies are read aloud with the device voice.
+  /// Set to false if you play the provider's audio from
+  /// `VoiceAgentClient.incomingAudioStream` yourself.
+  final bool speakAssistantReplies;
+
   /// Creates a new [VoiceAgentConfig].
   const VoiceAgentConfig({
     this.serverUrl = '',
@@ -90,70 +104,78 @@ class VoiceAgentConfig {
     this.pingInterval = const Duration(seconds: 15),
     this.maxReconnectAttempts = 3,
     this.reconnectDelay = const Duration(seconds: 2),
+    this.protocol,
+    this.speakAssistantReplies = true,
   });
 
   /// Whether a remote backend server URL was supplied.
   bool get isRemote => serverUrl.trim().isNotEmpty;
 
-  /// Preset for OpenAI Realtime Voice API (GPT-4o Realtime Voice).
+  /// Preset for the OpenAI Realtime API.
+  ///
+  /// On native platforms the API key is sent as a handshake header. Browsers
+  /// cannot send headers, so on Flutter Web connect through your own backend.
   factory VoiceAgentConfig.openAI({
     required String apiKey,
-    String model = 'gpt-4o-realtime-preview',
-    String voice = 'alloy',
+    String model = 'gpt-realtime-2.1',
+    String? instructions,
     List<VoiceAgentTool> tools = const [],
     Map<String, dynamic>? metadata,
   }) {
     return VoiceAgentConfig(
       serverUrl: 'wss://api.openai.com/v1/realtime?model=$model',
-      token: apiKey,
-      headers: {
-        'Authorization': 'Bearer $apiKey',
-        'OpenAI-Beta': 'realtime=v1',
-      },
+      headers: {'Authorization': 'Bearer $apiKey'},
+      protocol: OpenAIRealtimeProtocol(instructions: instructions),
       tools: tools,
-      initialPayload: {
-        'type': 'session.update',
-        'session': {
-          'modalities': ['text', 'audio'],
-          'voice': voice,
-          if (tools.isNotEmpty)
-            'tools': tools.map((t) => t.toFunctionSchema()).toList(),
-        },
-      },
-      metadata: {'provider': 'openai', ...?metadata},
+      pingInterval: null,
+      metadata: {'provider': 'openai', 'model': model, ...?metadata},
     );
   }
 
-  /// Preset for Google Gemini Multimodal Live API.
+  /// Preset for the Google Gemini Live API.
   factory VoiceAgentConfig.gemini({
     required String apiKey,
-    String model = 'gemini-2.0-flash-exp',
+    String model = 'gemini-3.8-live',
+    String? instructions,
     List<VoiceAgentTool> tools = const [],
     Map<String, dynamic>? metadata,
   }) {
     return VoiceAgentConfig(
       serverUrl:
-          'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$apiKey',
-      token: apiKey,
+          'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent',
+      queryParameters: {'key': apiKey},
+      protocol: GeminiLiveProtocol(model: model, instructions: instructions),
       tools: tools,
+      pingInterval: null,
       metadata: {'provider': 'gemini', 'model': model, ...?metadata},
     );
   }
 
-  /// Preset for ElevenLabs Conversational AI Agent.
+  /// Preset for an ElevenLabs Agent.
+  ///
+  /// Public agents only need [agentId]. For private agents, fetch a signed
+  /// URL on your backend and pass it as [signedUrl] so the API key never
+  /// ships inside the app.
   factory VoiceAgentConfig.elevenLabs({
-    required String agentId,
-    String? apiKey,
+    String? agentId,
+    String? signedUrl,
     List<VoiceAgentTool> tools = const [],
+    Map<String, dynamic>? dynamicVariables,
     Map<String, dynamic>? metadata,
   }) {
+    assert(agentId != null || signedUrl != null,
+        'Provide an agentId or a signedUrl.');
     return VoiceAgentConfig(
-      serverUrl:
+      serverUrl: signedUrl ??
           'wss://api.elevenlabs.io/v1/convai/conversation?agent_id=$agentId',
-      token: apiKey,
-      headers: apiKey != null ? {'xi-api-key': apiKey} : null,
+      protocol: ElevenLabsProtocol(dynamicVariables: dynamicVariables),
       tools: tools,
-      metadata: {'provider': 'elevenlabs', 'agent_id': agentId, ...?metadata},
+      pingInterval: null,
+      metadata: {
+        'provider': 'elevenlabs',
+        if (agentId != null) 'agent_id': agentId,
+        ...?metadata
+      },
     );
   }
 

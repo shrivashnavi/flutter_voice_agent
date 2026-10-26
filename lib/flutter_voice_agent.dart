@@ -15,6 +15,9 @@ export 'src/core/voice_agent_state.dart';
 
 // Protocols
 export 'src/protocol/default_json_protocol.dart';
+export 'src/protocol/elevenlabs_protocol.dart';
+export 'src/protocol/gemini_live_protocol.dart';
+export 'src/protocol/openai_realtime_protocol.dart';
 export 'src/protocol/voice_agent_protocol.dart';
 
 // Hugging Face Integration

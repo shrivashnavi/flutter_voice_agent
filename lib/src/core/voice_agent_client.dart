@@ -13,6 +13,7 @@ import '../protocol/voice_agent_protocol.dart';
 import 'voice_agent_config.dart';
 import 'voice_agent_message.dart';
 import 'voice_agent_state.dart';
+import 'ws_connector.dart';
 
 /// The reactive client for real-time Voice Agent conversations.
 ///
@@ -23,12 +24,16 @@ class VoiceAgentClient extends ChangeNotifier {
   final VoiceAgentConfig config;
 
   /// The protocol adapter used to encode and decode WebSocket messages.
+  ///
+  /// Resolved from the constructor argument, then [VoiceAgentConfig.protocol],
+  /// then [DefaultJsonProtocol].
   final VoiceAgentProtocol protocol;
 
   final FlutterTts _tts = FlutterTts();
   final SpeechToText _speech = SpeechToText();
   final Map<String, VoiceAgentTool> _tools = {};
   VoiceAgentToolCall? _pendingConfirmation;
+  Completer<bool>? _confirmationCompleter;
 
   bool _speechInitialized = false;
   String _lastRecognizedWords = '';
@@ -59,8 +64,9 @@ class VoiceAgentClient extends ChangeNotifier {
   /// Creates a [VoiceAgentClient] instance.
   VoiceAgentClient({
     VoiceAgentConfig? config,
-    this.protocol = const DefaultJsonProtocol(),
-  }) : config = config ?? const VoiceAgentConfig() {
+    VoiceAgentProtocol? protocol,
+  })  : config = config ?? const VoiceAgentConfig(),
+        protocol = protocol ?? config?.protocol ?? const DefaultJsonProtocol() {
     registerTools(this.config.tools);
     _initTts();
   }
@@ -186,12 +192,13 @@ class VoiceAgentClient extends ChangeNotifier {
       final uri = await config.resolveUri();
       final headers = await config.resolveHeaders();
 
-      dev.log('VoiceAgentClient: Connecting to $uri', name: 'VoiceAgent');
+      // Query parameters can hold API keys, so they are left out of the log.
+      dev.log(
+          'VoiceAgentClient: Connecting to '
+          '${uri.scheme}://${uri.authority}${uri.path}',
+          name: 'VoiceAgent');
 
-      _channel = WebSocketChannel.connect(
-        uri,
-        protocols: headers.isEmpty ? null : null,
-      );
+      _channel = connectWebSocket(uri, headers);
 
       await _channel?.ready;
 
@@ -199,10 +206,7 @@ class VoiceAgentClient extends ChangeNotifier {
       updateState(VoiceAgentState.idle);
       await _initSpeech();
 
-      final handshake = protocol.formatHandshake(config);
-      if (handshake != null) {
-        _channel?.sink.add(handshake);
-      }
+      _send(protocol.formatHandshake(config));
 
       _startPingTimer();
       _listenToChannel();
@@ -219,25 +223,8 @@ class VoiceAgentClient extends ChangeNotifier {
     _channelSubscription?.cancel();
     _channelSubscription = _channel?.stream.listen(
       (message) async {
-        final event = protocol.parseIncoming(message);
-        if (event == null) return;
-
-        if (event is IncomingTranscriptEvent) {
-          emitTranscript(event.message);
-          if (event.message.isAssistant && event.message.text.isNotEmpty) {
-            speak(event.message.text);
-          }
-        } else if (event is IncomingStateEvent) {
-          updateState(event.state);
-        } else if (event is IncomingAudioEvent) {
-          emitIncomingAudio(event.audioBytes);
-          if (_state != VoiceAgentState.speaking) {
-            updateState(VoiceAgentState.speaking);
-          }
-        } else if (event is IncomingToolCallEvent) {
-          await handleToolCall(event.toolCall);
-        } else if (event is IncomingErrorEvent) {
-          emitError(event.message);
+        for (final event in protocol.parseIncomingAll(message)) {
+          await _handleIncomingEvent(event);
         }
       },
       onError: (error) {
@@ -256,6 +243,51 @@ class VoiceAgentClient extends ChangeNotifier {
       },
       cancelOnError: true,
     );
+  }
+
+  Future<void> _handleIncomingEvent(VoiceAgentIncomingEvent event) async {
+    if (event is IncomingTranscriptEvent) {
+      final message = event.message;
+      emitTranscript(message);
+      if (message.isAssistant && message.isFinal && message.text.isNotEmpty) {
+        if (config.speakAssistantReplies) {
+          await speak(message.text);
+        } else if (_state == VoiceAgentState.thinking) {
+          updateState(VoiceAgentState.idle);
+        }
+      }
+    } else if (event is IncomingStateEvent) {
+      updateState(event.state);
+    } else if (event is IncomingAudioEvent) {
+      emitIncomingAudio(event.audioBytes);
+      if (_state != VoiceAgentState.speaking) {
+        updateState(VoiceAgentState.speaking);
+      }
+    } else if (event is IncomingToolCallEvent) {
+      await handleToolCall(event.toolCall);
+    } else if (event is IncomingInterruptedEvent) {
+      if (_state == VoiceAgentState.speaking) {
+        await _tts.stop();
+        _stopVoicePulseAnimation();
+        updateState(VoiceAgentState.idle);
+      }
+    } else if (event is IncomingPingEvent) {
+      _send(event.reply);
+    } else if (event is IncomingErrorEvent) {
+      emitError(event.message);
+    }
+  }
+
+  /// Sends one frame, or each frame of a list, over the open connection.
+  void _send(dynamic frame) {
+    if (frame == null || _channel == null) return;
+    if (frame is List && frame is! List<int>) {
+      for (final f in frame) {
+        _send(f);
+      }
+      return;
+    }
+    _channel?.sink.add(frame);
   }
 
   /// Toggles live microphone speech recognition or cuts off active speaking.
@@ -383,94 +415,133 @@ class VoiceAgentClient extends ChangeNotifier {
     updateAudioLevel(0.0);
   }
 
-  /// Handles incoming tool call execution with error boundary and optional user confirmation.
-  Future<void> handleToolCall(VoiceAgentToolCall call) async {
+  /// Runs a tool call requested by the agent and reports the result back.
+  ///
+  /// Tools with [VoiceAgentTool.requiresConfirmation] wait for the user to
+  /// approve through [confirmTool] or by saying yes or no. When [announce]
+  /// is true the result is read aloud; by default it is, unless a remote
+  /// model will speak its own follow-up reply.
+  Future<VoiceAgentToolResult> handleToolCall(
+    VoiceAgentToolCall call, {
+    bool? announce,
+  }) async {
+    final speakResult =
+        announce ?? !(config.isRemote && protocol.modelRespondsToToolResults);
     if (!_toolCallController.isClosed) {
       _toolCallController.add(call);
     }
     final tool = _tools[call.name];
+    final readableName = call.name.replaceAll('_', ' ');
 
     if (tool == null) {
-      final notFoundResult = VoiceAgentToolResult(
-        toolCallId: call.id,
-        name: call.name,
-        isSuccess: false,
-        error: 'Tool "${call.name}" is not registered on this client.',
-      );
-      _sendToolResult(notFoundResult);
-      final msg = 'Tool "${call.name.replaceAll('_', ' ')}" is not available.';
-      emitTranscript(
-        VoiceAgentMessage(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          role: VoiceRole.assistant,
-          text: msg,
-          timestamp: DateTime.now(),
+      return _finishToolCall(
+        VoiceAgentToolResult(
+          toolCallId: call.id,
+          name: call.name,
+          isSuccess: false,
+          error: 'Tool "${call.name}" is not registered on this client.',
         ),
+        announcement:
+            speakResult ? 'Tool "$readableName" is not available.' : null,
       );
-      updateState(VoiceAgentState.speaking);
-      await speak(msg);
-      return;
     }
 
-    if (tool.requiresConfirmation) {
-      _pendingConfirmation = call;
-      final prompt = tool.confirmationMessage ??
-          'Should I proceed with ${call.name.replaceAll('_', ' ')}?';
-      emitTranscript(
-        VoiceAgentMessage(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          role: VoiceRole.assistant,
-          text: prompt,
-          timestamp: DateTime.now(),
-        ),
+    if (tool.requiresConfirmation && !call.isConfirmed) {
+      final confirmed = await _requestConfirmation(
+        call,
+        tool.confirmationMessage ?? 'Should I proceed with $readableName?',
       );
-      updateState(VoiceAgentState.speaking);
-      await speak(prompt);
-      if (!_isDisposed) {
-        notifyListeners();
+      if (!confirmed) {
+        return _finishToolCall(
+          VoiceAgentToolResult(
+            toolCallId: call.id,
+            name: call.name,
+            isSuccess: false,
+            error: 'User declined to authorize action "${call.name}".',
+          ),
+          announcement: speakResult ? 'Cancelled $readableName.' : null,
+        );
       }
-      return;
     }
 
-    await executeTool(call);
+    return executeTool(call.copyWith(isConfirmed: true), announce: speakResult);
   }
 
-  /// Confirms or cancels a pending tool call requiring user authorization.
-  Future<void> confirmTool(VoiceAgentToolCall call, bool isConfirmed) async {
-    if (_pendingConfirmation?.id != call.id) return;
-    final targetCall = _pendingConfirmation!;
-    _pendingConfirmation = null;
+  Future<bool> _requestConfirmation(
+      VoiceAgentToolCall call, String prompt) async {
+    _confirmationCompleter?.complete(false);
+    final completer = Completer<bool>();
+    _confirmationCompleter = completer;
+    _pendingConfirmation = call;
     if (!_isDisposed) {
       notifyListeners();
     }
-
-    if (!isConfirmed) {
-      final cancelledResult = VoiceAgentToolResult(
-        toolCallId: targetCall.id,
-        name: targetCall.name,
-        isSuccess: false,
-        error: 'User declined to authorize action "${targetCall.name}".',
-      );
-      _sendToolResult(cancelledResult);
-      final cancelMsg = 'Cancelled ${targetCall.name.replaceAll('_', ' ')}.';
-      emitTranscript(
-        VoiceAgentMessage(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          role: VoiceRole.assistant,
-          text: cancelMsg,
-          timestamp: DateTime.now(),
-        ),
-      );
-      updateState(VoiceAgentState.speaking);
-      await speak(cancelMsg);
-      return;
-    }
-
-    await executeTool(targetCall.copyWith(isConfirmed: true));
+    await _reply(prompt);
+    return completer.future;
   }
 
-  /// Executes a registered tool and reports its result back to the server.
-  Future<VoiceAgentToolResult> executeTool(VoiceAgentToolCall call) async {
+  /// Approves or declines the tool call waiting in [pendingConfirmation].
+  Future<void> confirmTool(VoiceAgentToolCall call, bool isConfirmed) async {
+    if (_pendingConfirmation?.id != call.id) return;
+    final completer = _confirmationCompleter;
+    _pendingConfirmation = null;
+    _confirmationCompleter = null;
+    if (!_isDisposed) {
+      notifyListeners();
+    }
+    completer?.complete(isConfirmed);
+  }
+
+  /// Resolves a pending confirmation from a spoken or typed yes/no answer.
+  /// Returns true when [text] was consumed as the answer.
+  @protected
+  bool resolveConfirmationFromText(String text) {
+    final pending = _pendingConfirmation;
+    if (pending == null) return false;
+    final intent = VoiceAgentIntentEngine.resolveIntent(
+      userQuery: text,
+      availableTools: const {},
+      pendingConfirmation: pending,
+    );
+    if (!intent.isConfirmation) return false;
+    confirmTool(pending, intent.confirmationValue ?? false);
+    return true;
+  }
+
+  Future<VoiceAgentToolResult> _finishToolCall(
+    VoiceAgentToolResult result, {
+    String? announcement,
+  }) async {
+    _sendToolResult(result);
+    if (announcement != null) {
+      await _reply(announcement);
+    } else {
+      updateState(VoiceAgentState.thinking);
+    }
+    return result;
+  }
+
+  /// Shows [text] as an assistant message and speaks it.
+  Future<void> _reply(String text) async {
+    emitTranscript(
+      VoiceAgentMessage(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        role: VoiceRole.assistant,
+        text: text,
+        timestamp: DateTime.now(),
+      ),
+    );
+    updateState(VoiceAgentState.speaking);
+    await speak(text);
+  }
+
+  /// Executes a registered tool without asking for confirmation and reports
+  /// its result back to the server. Prefer [handleToolCall], which respects
+  /// [VoiceAgentTool.requiresConfirmation].
+  Future<VoiceAgentToolResult> executeTool(
+    VoiceAgentToolCall call, {
+    bool announce = true,
+  }) async {
     final tool = _tools[call.name];
     if (tool == null) {
       return VoiceAgentToolResult(
@@ -481,53 +552,33 @@ class VoiceAgentClient extends ChangeNotifier {
       );
     }
 
-    dev.log('Executing action tool: ${call.name} with args: ${call.arguments}',
-        name: 'VoiceAgent');
+    dev.log('Executing action tool: ${call.name}', name: 'VoiceAgent');
 
     try {
       final output = await tool.handler(call.arguments);
-      final result = VoiceAgentToolResult(
-        toolCallId: call.id,
-        name: call.name,
-        result: output,
-        isSuccess: true,
-      );
-      _sendToolResult(result);
-
-      final replyText = output.toString();
-      emitTranscript(
-        VoiceAgentMessage(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          role: VoiceRole.assistant,
-          text: replyText,
-          timestamp: DateTime.now(),
+      return await _finishToolCall(
+        VoiceAgentToolResult(
+          toolCallId: call.id,
+          name: call.name,
+          result: output,
+          isSuccess: true,
         ),
+        announcement: announce ? output.toString() : null,
       );
-      updateState(VoiceAgentState.speaking);
-      await speak(replyText);
-      return result;
     } catch (e, stack) {
       dev.log('Error executing tool ${call.name}: $e',
           name: 'VoiceAgent', error: e, stackTrace: stack);
-      final errorMsg = 'Failed to execute ${call.name.replaceAll('_', ' ')}: $e';
-      final result = VoiceAgentToolResult(
-        toolCallId: call.id,
-        name: call.name,
-        isSuccess: false,
-        error: e.toString(),
-      );
-      _sendToolResult(result);
-      emitTranscript(
-        VoiceAgentMessage(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          role: VoiceRole.assistant,
-          text: errorMsg,
-          timestamp: DateTime.now(),
+      return _finishToolCall(
+        VoiceAgentToolResult(
+          toolCallId: call.id,
+          name: call.name,
+          isSuccess: false,
+          error: e.toString(),
         ),
+        announcement: announce
+            ? 'Failed to execute ${call.name.replaceAll('_', ' ')}: $e'
+            : null,
       );
-      updateState(VoiceAgentState.speaking);
-      await speak(errorMsg);
-      return result;
     }
   }
 
@@ -535,9 +586,8 @@ class VoiceAgentClient extends ChangeNotifier {
     if (!_toolResultController.isClosed) {
       _toolResultController.add(result);
     }
-    final formatted = protocol.formatToolResult(result);
-    if (formatted != null && _channel != null) {
-      _channel?.sink.add(formatted);
+    if (config.isRemote) {
+      _send(protocol.formatToolResult(result));
     }
   }
 
@@ -550,8 +600,7 @@ class VoiceAgentClient extends ChangeNotifier {
     }
 
     if (config.isRemote && _channel != null && _state.isConnected) {
-      final formatted = protocol.formatAudioChunk(pcmBytes);
-      _channel?.sink.add(formatted);
+      _send(protocol.formatAudioChunk(pcmBytes));
     }
   }
 
@@ -566,10 +615,7 @@ class VoiceAgentClient extends ChangeNotifier {
     updateState(VoiceAgentState.interrupted);
 
     if (config.isRemote && _channel != null && _state.isConnected) {
-      final msg = protocol.formatInterrupt();
-      if (msg != null) {
-        _channel?.sink.add(msg);
-      }
+      _send(protocol.formatInterrupt());
     }
 
     Future.delayed(const Duration(milliseconds: 300), () {
@@ -591,15 +637,16 @@ class VoiceAgentClient extends ChangeNotifier {
         timestamp: DateTime.now(),
       ),
     );
+    if (resolveConfirmationFromText(text)) return;
     updateState(VoiceAgentState.thinking);
 
-    if (config.isRemote && _channel != null && _state.isConnected) {
-      final msg = protocol.formatTextMessage(text);
-      if (msg != null) {
-        _channel?.sink.add(msg);
-      }
-    } else {
+    if (!config.isRemote) {
       _processStandaloneQuery(text);
+    } else if (_channel != null && _state.isConnected) {
+      _send(protocol.formatTextMessage(text));
+    } else {
+      emitError('Not connected to the voice agent backend.');
+      updateState(VoiceAgentState.idle);
     }
   }
 
@@ -607,17 +654,7 @@ class VoiceAgentClient extends ChangeNotifier {
     final intent = VoiceAgentIntentEngine.resolveIntent(
       userQuery: userQuery,
       availableTools: _tools,
-      pendingConfirmation: _pendingConfirmation,
     );
-
-    // If answering an active confirmation
-    if (intent.isConfirmation && _pendingConfirmation != null) {
-      await confirmTool(
-        _pendingConfirmation!,
-        intent.confirmationValue ?? false,
-      );
-      return;
-    }
 
     // If user command resolved to an action tool
     if (intent.hasToolCall) {
@@ -626,19 +663,8 @@ class VoiceAgentClient extends ChangeNotifier {
     }
 
     // Direct conversational, math, clock, or capabilities reply
-    final reply = intent.directReply ??
-        'I processed "$userQuery". How else can I assist?';
-
-    emitTranscript(
-      VoiceAgentMessage(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
-        role: VoiceRole.assistant,
-        text: reply,
-        timestamp: DateTime.now(),
-      ),
-    );
-    updateState(VoiceAgentState.speaking);
-    await speak(reply);
+    await _reply(intent.directReply ??
+        'I processed "$userQuery". How else can I assist?');
   }
 
   /// Updates the normalized audio decibel level (0.0 to 1.0) for visualizer widgets.
@@ -724,11 +750,8 @@ class VoiceAgentClient extends ChangeNotifier {
     if (config.pingInterval == null) return;
 
     _pingTimer = Timer.periodic(config.pingInterval!, (_) {
-      if (_channel != null && _state.isConnected) {
-        final ping = protocol.formatPing();
-        if (ping != null) {
-          _channel?.sink.add(ping);
-        }
+      if (_state.isConnected) {
+        _send(protocol.formatPing());
       }
     });
   }

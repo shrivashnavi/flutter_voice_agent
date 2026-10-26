@@ -99,9 +99,11 @@ class StandardDeviceTools {
   }
 
   /// Tool that enables the agent to initiate phone calls to a contact or number.
+  ///
+  /// Asks the user to confirm before calling unless [requiresConfirmation] is false.
   static VoiceAgentTool phoneCall({
     required Future<String> Function(String target, bool isPhoneNumber) onCall,
-    bool requiresConfirmation = false,
+    bool requiresConfirmation = true,
   }) {
     return VoiceAgentTool(
       name: 'make_phone_call',
@@ -159,13 +161,17 @@ class StandardDeviceTools {
   }
 
   /// Tool that enables the agent to place an order for items or services.
+  ///
+  /// Asks the user to confirm before ordering unless [requiresConfirmation] is false.
   static VoiceAgentTool placeOrder({
     required Future<String> Function(
             String item, int quantity, String? instructions)
         onPlaceOrder,
+    bool requiresConfirmation = true,
   }) {
     return VoiceAgentTool(
       name: 'place_order',
+      requiresConfirmation: requiresConfirmation,
       description:
           'Places a new order or purchase request for a specified item or service.',
       parameters: {

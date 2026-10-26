@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_voice_agent/flutter_voice_agent.dart';
 
@@ -187,27 +189,229 @@ void main() {
   });
 
   group('VoiceAgentConfig Big 5 Provider Tests', () {
-    test('OpenAI Realtime preset configures correct URL and headers', () async {
+    test('OpenAI Realtime preset uses header auth and its protocol', () async {
       final config = VoiceAgentConfig.openAI(apiKey: 'sk-test12345');
       expect(config.serverUrl, contains('api.openai.com/v1/realtime'));
+      expect(config.protocol, isA<OpenAIRealtimeProtocol>());
       final headers = await config.resolveHeaders();
       expect(headers['Authorization'], 'Bearer sk-test12345');
-      expect(headers['OpenAI-Beta'], 'realtime=v1');
+      final uri = await config.resolveUri();
+      expect(uri.toString(), isNot(contains('sk-test12345')));
     });
 
-    test('Gemini Live preset configures correct URL and key', () async {
+    test('Gemini Live preset configures URL, key and protocol', () async {
       final config = VoiceAgentConfig.gemini(apiKey: 'gemini-key-xyz');
       expect(config.serverUrl, contains('generativelanguage.googleapis.com'));
-      expect(config.serverUrl, contains('key=gemini-key-xyz'));
+      expect(config.protocol, isA<GeminiLiveProtocol>());
+      final uri = await config.resolveUri();
+      expect(uri.queryParameters['key'], 'gemini-key-xyz');
     });
 
-    test('ElevenLabs preset configures correct URL and agent ID', () async {
-      final config = VoiceAgentConfig.elevenLabs(
-          agentId: 'agent_abc', apiKey: 'xi_key_123');
+    test('ElevenLabs preset configures URL, agent ID and protocol', () {
+      final config = VoiceAgentConfig.elevenLabs(agentId: 'agent_abc');
       expect(config.serverUrl, contains('api.elevenlabs.io/v1/convai'));
       expect(config.serverUrl, contains('agent_id=agent_abc'));
-      final headers = await config.resolveHeaders();
-      expect(headers['xi-api-key'], 'xi_key_123');
+      expect(config.protocol, isA<ElevenLabsProtocol>());
+    });
+
+    test('Client picks up the protocol from the config preset', () {
+      final client = VoiceAgentClient(
+        config: VoiceAgentConfig.openAI(apiKey: 'sk-test'),
+      );
+      expect(client.protocol, isA<OpenAIRealtimeProtocol>());
+    });
+  });
+
+  group('Tool confirmation', () {
+    test('Waits for a spoken yes before running a sensitive tool', () async {
+      var called = false;
+      final client = VoiceAgentClient(
+        config: VoiceAgentConfig(tools: [
+          StandardDeviceTools.phoneCall(
+            requiresConfirmation: true,
+            onCall: (target, isPhone) async {
+              called = true;
+              return 'Calling $target';
+            },
+          ),
+        ]),
+      );
+
+      final pending = client.handleToolCall(const VoiceAgentToolCall(
+        id: 'c1',
+        name: 'make_phone_call',
+        arguments: {'target': 'Mom'},
+      ));
+      await Future<void>.delayed(Duration.zero);
+      expect(called, isFalse);
+      expect(client.pendingConfirmation?.id, 'c1');
+
+      client.sendText('yes go ahead');
+      final result = await pending;
+      expect(called, isTrue);
+      expect(result.isSuccess, isTrue);
+      expect(client.pendingConfirmation, isNull);
+    });
+
+    test('Declining returns a failed result without running the tool',
+        () async {
+      var called = false;
+      final client = VoiceAgentClient(
+        config: VoiceAgentConfig(tools: [
+          StandardDeviceTools.phoneCall(
+            requiresConfirmation: true,
+            onCall: (target, isPhone) async {
+              called = true;
+              return 'Calling $target';
+            },
+          ),
+        ]),
+      );
+
+      const call = VoiceAgentToolCall(
+        id: 'c2',
+        name: 'make_phone_call',
+        arguments: {'target': 'Mom'},
+      );
+      final pending = client.handleToolCall(call);
+      await Future<void>.delayed(Duration.zero);
+      await client.confirmTool(call, false);
+      final result = await pending;
+      expect(called, isFalse);
+      expect(result.isSuccess, isFalse);
+    });
+  });
+
+  group('Provider protocols', () {
+    final tool = VoiceAgentTool(
+      name: 'create_note',
+      description: 'Creates a note',
+      handler: (args) async => 'ok',
+    );
+
+    test('OpenAI handshake declares flat function tools', () {
+      final protocol = OpenAIRealtimeProtocol(instructions: 'Be brief');
+      final handshake =
+          jsonDecode(protocol.formatHandshake(VoiceAgentConfig(tools: [tool])));
+      expect(handshake['type'], 'session.update');
+      expect(handshake['session']['type'], 'realtime');
+      expect(handshake['session']['output_modalities'], ['text']);
+      expect(handshake['session']['tools'][0]['name'], 'create_note');
+    });
+
+    test('OpenAI streams text deltas then a final transcript', () {
+      final protocol = OpenAIRealtimeProtocol();
+      final partial = protocol.parseIncoming(jsonEncode({
+        'type': 'response.output_text.delta',
+        'item_id': 'item_1',
+        'delta': 'Hel',
+      })) as IncomingTranscriptEvent;
+      expect(partial.message.text, 'Hel');
+      expect(partial.message.isFinal, isFalse);
+
+      final done = protocol.parseIncoming(jsonEncode({
+        'type': 'response.output_text.done',
+        'item_id': 'item_1',
+        'text': 'Hello',
+      })) as IncomingTranscriptEvent;
+      expect(done.message.text, 'Hello');
+      expect(done.message.isFinal, isTrue);
+    });
+
+    test('OpenAI requests one response after all tool outputs', () {
+      final protocol = OpenAIRealtimeProtocol();
+      final events = protocol.parseIncomingAll(jsonEncode({
+        'type': 'response.done',
+        'response': {
+          'output': [
+            {
+              'type': 'function_call',
+              'call_id': 'a',
+              'name': 'create_note',
+              'arguments': '{"title":"x"}',
+            },
+            {
+              'type': 'function_call',
+              'call_id': 'b',
+              'name': 'create_note',
+              'arguments': '{}',
+            },
+          ],
+        },
+      }));
+      expect(events, hasLength(2));
+      final first = (events.first as IncomingToolCallEvent).toolCall;
+      expect(first.arguments['title'], 'x');
+
+      final out1 = protocol.formatToolResult(const VoiceAgentToolResult(
+          toolCallId: 'a', name: 'create_note', result: 'done'));
+      expect(out1, isA<String>());
+      final out2 = protocol.formatToolResult(const VoiceAgentToolResult(
+          toolCallId: 'b', name: 'create_note', result: 'done'));
+      expect(out2, isA<List>());
+      expect(jsonDecode((out2 as List).last)['type'], 'response.create');
+    });
+
+    test('Gemini parses tool calls and transcripts from binary frames', () {
+      final protocol = GeminiLiveProtocol(model: 'gemini-3.8-live');
+      final handshake =
+          jsonDecode(protocol.formatHandshake(VoiceAgentConfig(tools: [tool])));
+      expect(handshake['setup']['model'], 'models/gemini-3.8-live');
+      expect(handshake['setup']['tools'][0]['functionDeclarations'][0]['name'],
+          'create_note');
+
+      final toolEvents = protocol.parseIncomingAll(utf8.encode(jsonEncode({
+        'toolCall': {
+          'functionCalls': [
+            {
+              'id': 'f1',
+              'name': 'create_note',
+              'args': {'title': 'x'},
+            },
+          ],
+        },
+      })));
+      expect((toolEvents.single as IncomingToolCallEvent).toolCall.id, 'f1');
+
+      protocol.parseIncomingAll(jsonEncode({
+        'serverContent': {
+          'outputTranscription': {'text': 'Hi '},
+        },
+      }));
+      final finalEvents = protocol.parseIncomingAll(jsonEncode({
+        'serverContent': {
+          'outputTranscription': {'text': 'there'},
+          'turnComplete': true,
+        },
+      }));
+      final last = finalEvents.last as IncomingTranscriptEvent;
+      expect(last.message.text, 'Hi there');
+      expect(last.message.isFinal, isTrue);
+    });
+
+    test('ElevenLabs answers pings and maps client tool calls', () {
+      const protocol = ElevenLabsProtocol();
+      final ping = protocol.parseIncoming(jsonEncode({
+        'type': 'ping',
+        'ping_event': {'event_id': 7},
+      })) as IncomingPingEvent;
+      expect(jsonDecode(ping.reply), {'type': 'pong', 'event_id': 7});
+
+      final call = protocol.parseIncoming(jsonEncode({
+        'type': 'client_tool_call',
+        'client_tool_call': {
+          'tool_name': 'create_note',
+          'tool_call_id': 't1',
+          'parameters': {'title': 'x'},
+        },
+      })) as IncomingToolCallEvent;
+      expect(call.toolCall.name, 'create_note');
+
+      final result = jsonDecode(protocol.formatToolResult(
+          const VoiceAgentToolResult(
+              toolCallId: 't1', name: 'create_note', result: 'saved')));
+      expect(result['type'], 'client_tool_result');
+      expect(result['is_error'], isFalse);
     });
   });
 

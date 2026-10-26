@@ -56,7 +56,8 @@ class VoiceAgentIntentEngine {
     // 1. Check for Pending Confirmation (Yes / No / Confirm / Cancel)
     if (pendingConfirmation != null) {
       final clean = lower.replaceAll(RegExp(r'[^\w\s]'), '');
-      if (RegExp(r'\b(yes|yeah|yep|sure|confirm|proceed|go ahead|do it|ok|okay|yup)\b')
+      if (RegExp(
+              r'\b(yes|yeah|yep|sure|confirm|proceed|go ahead|do it|ok|okay|yup)\b')
           .hasMatch(clean)) {
         return const VoiceAgentIntentResult.confirmation(true);
       }
@@ -325,8 +326,8 @@ class VoiceAgentIntentEngine {
       String item = raw;
 
       // Check for numeric or word quantity at start
-      final qtyRegex =
-          RegExp(r'^(\d+|one|two|three|four|five)\s+(.+)$', caseSensitive: false);
+      final qtyRegex = RegExp(r'^(\d+|one|two|three|four|five)\s+(.+)$',
+          caseSensitive: false);
       final qtyMatch = qtyRegex.firstMatch(raw);
       if (qtyMatch != null) {
         final qStr = qtyMatch.group(1)!.toLowerCase();
@@ -441,7 +442,8 @@ class VoiceAgentIntentEngine {
   }
 
   static String? _checkClockAndDate(String lower) {
-    if (RegExp(r'\b(what time|whats the time|what is the time|current time|tell me the time)\b')
+    if (RegExp(
+            r'\b(what time|whats the time|what is the time|current time|tell me the time)\b')
         .hasMatch(lower)) {
       final now = DateTime.now();
       final hour = now.hour % 12 == 0 ? 12 : now.hour % 12;
@@ -450,7 +452,8 @@ class VoiceAgentIntentEngine {
       return 'The current time is $hour:$minute $amPm.';
     }
 
-    if (RegExp(r"\b(what is the date|whats the date|today'?s date|what day is today|todays day)\b")
+    if (RegExp(
+            r"\b(what is the date|whats the date|today'?s date|what day is today|todays day)\b")
         .hasMatch(lower)) {
       final now = DateTime.now();
       const weekdays = [

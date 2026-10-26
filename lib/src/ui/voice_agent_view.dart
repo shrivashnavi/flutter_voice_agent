@@ -279,7 +279,8 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 20, vertical: 14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A).withValues(alpha: 0.95),
+                          color:
+                              const Color(0xFF0F172A).withValues(alpha: 0.95),
                           borderRadius: BorderRadius.circular(20),
                           border: Border.all(
                             color: Colors.amberAccent.withValues(alpha: 0.6),
@@ -319,7 +320,8 @@ class _VoiceAgentViewState extends State<VoiceAgentView> {
                                       borderRadius: BorderRadius.circular(12),
                                     ),
                                   ),
-                                  icon: const Icon(Icons.close_rounded, size: 18),
+                                  icon:
+                                      const Icon(Icons.close_rounded, size: 18),
                                   label: const Text('Cancel'),
                                   onPressed: () => client.confirmTool(
                                       client.pendingConfirmation!, false),
