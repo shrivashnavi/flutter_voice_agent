@@ -6,7 +6,6 @@ repository: https://github.com/shrivashnavi/flutter_voice_agent
 issue_tracker: https://github.com/shrivashnavi/flutter_voice_agent/issues
 
 topics:
-  - voice
   - ai
   - audio
   - websocket
