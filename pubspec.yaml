@@ -1,6 +1,6 @@
 name: flutter_voice_agent
 description: Voice AI agents for Flutter that take actions through tool calling. Works standalone, with Hugging Face, or with OpenAI Realtime, Gemini Live and ElevenLabs.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/shrivashnavi/flutter_voice_agent
 repository: https://github.com/shrivashnavi/flutter_voice_agent
 issue_tracker: https://github.com/shrivashnavi/flutter_voice_agent/issues
